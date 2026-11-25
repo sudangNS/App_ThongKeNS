@@ -204,13 +204,15 @@ export function buildContext(t, acc, raw) {
   const ids = new Set(tSteps.map((s) => s.mo_route_id));
   const stageOf = new Map(tSteps.map((s) => [s.mo_route_id, s.stage]));
   const teamLogs = t.pallet_log.rows.filter((l) => ids.has(l.mo_route_id));
-  const palletIds = new Set(teamLogs.map((l) => l.pallet_id));
-  const pallets = t.pallet.rows.filter((p) => ids.has(p.mo_route_id) || palletIds.has(p.pallet_id));
-  const palletNo = new Map(pallets.map((p) => [p.pallet_id, p.pallet_no]));
-
   const m = model(t);
   const flow = palletFlow(t, m);
   const flowById = new Map(flow.map((f) => [f.id, f]));
+  // Pallet đang thuộc tổ này (theo luồng – kể cả pallet mở trước khi đổi phân công công đoạn)
+  const pallets = t.pallet.rows.filter((p) => {
+    const f = flowById.get(p.pallet_id);
+    return f ? f.team === team && f.partRef === head.part_ref : ids.has(p.mo_route_id);
+  });
+  const palletNo = new Map(t.pallet.rows.map((p) => [p.pallet_id, p.pallet_no]));
   out.pallets = pallets.map((p) => {
     const perStep = {};
     let qty = 0;

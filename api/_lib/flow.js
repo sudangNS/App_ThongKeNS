@@ -7,6 +7,7 @@ import { teamCoder, teamList } from './data.js';
 
 export const CANCEL_PREFIX = 'HUỶ ';
 export const TRANSFER_PREFIX = 'CHUYỂN ';
+export const SKIP_NOTE = 'Bù CĐ bỏ qua'; // ghi chú dòng ghi bù công đoạn bị nhảy cóc
 export const isTransferNote = (note) => String(note || '').startsWith(TRANSFER_PREFIX);
 
 // Trạng thái pallet (cột Pallet.status)
@@ -71,7 +72,8 @@ export function model(t) {
     p.steps.sort((a, b) => a.no - b.no);
     p.steps.forEach((s, i) => {
       s.idx = i;
-      s.exit = i === p.steps.length - 1 || p.steps[i + 1].team !== s.team; // bước cuối của tổ trên chi tiết này
+      // bước rời tổ trên chi tiết này (giao pallet sang tổ khác) – KHÔNG phải bước tính sản lượng, xem s.count
+      s.exit = i === p.steps.length - 1 || p.steps[i + 1].team !== s.team;
     });
   }
   // Cha – con: CT thuộc cụm → cụm; cụm và CT rời → SP
@@ -82,6 +84,19 @@ export function model(t) {
     if (!parent && p.spRef && p.spRef !== p.ref) parent = parts.get(p.spRef) || null;
     p.parent = parent;
     if (parent) { parent.children.push(p); p.ratio = p.qtyPer / (parent.qtyPer || 1); }
+  }
+  // Bước tính sản lượng cho tổ (s.count): công đoạn CUỐI CÙNG của tổ trên toàn bộ quy trình phía sau
+  // (chi tiết → cụm → SP). Tổ còn công đoạn ở phía sau (cùng chi tiết, hoặc trên cụm/SP cha) thì bước này
+  // chỉ là bàn giao trung gian, chưa tính. VD Dầu màu: Cán dầu (CT) → Lắp ráp → Nhúng dầu (cụm) ⇒ chỉ tính Nhúng dầu.
+  // Mỗi món gỗ được tính cho mỗi tổ đúng 1 lần → m³ không bị cộng trùng.
+  for (const p of parts.values()) {
+    const later = new Set(); // tổ có công đoạn ở cụm/SP cha trở lên
+    for (let a = p.parent; a; a = a.parent) a.steps.forEach((s) => s.team && later.add(s.team));
+    for (let i = p.steps.length - 1; i >= 0; i--) {
+      const s = p.steps[i];
+      s.count = !!s.team && !later.has(s.team);
+      later.add(s.team);
+    }
   }
   // m³ / 1 đơn vị: chi tiết theo BOM; cụm/SP = tổng gỗ các thành phần
   const m3 = (p, rough) => {
@@ -130,12 +145,19 @@ export function palletFlow(t, m = model(t)) {
   const today = vnNow().iso;
   const out = [];
   for (const r of t.pallet.rows) {
-    const step = m.steps.get(r.mo_route_id);
+    let step = m.steps.get(r.mo_route_id);
     if (!r.pallet_id || !step) continue;
     const p = step.part;
-    let exit = step;
-    while (!exit.exit) exit = p.steps[exit.idx + 1];
     const perStep = qty.get(r.pallet_id) || {};
+    const exitOf = (s) => { while (!s.exit) s = p.steps[s.idx + 1]; return s; };
+    // Pallet mở trước khi đổi phân công tổ (VD pallet TC bắt đầu ở "Bào 4 mặt", nay Bào 4 mặt thuộc SC):
+    // pallet đã có SL ở đoạn công đoạn của tổ kế tiếp → coi pallet thuộc tổ kế tiếp, bắt đầu từ đoạn đó.
+    for (let e = exitOf(step), nx = p.steps[e.idx + 1]; nx; e = exitOf(step), nx = p.steps[e.idx + 1]) {
+      const seg = p.steps.slice(nx.idx, exitOf(nx).idx + 1);
+      if (!seg.some((s) => perStep[s.id])) break;
+      step = nx;
+    }
+    const exit = exitOf(step);
     const teamStepIds = p.steps.filter((s) => s.team === step.team && s.idx >= step.idx && s.idx <= exit.idx).map((s) => s.id);
     // Công đoạn hiện tại: bước xa nhất đã có SL trên pallet (chưa có thì bước đầu)
     let cur = step;
@@ -169,7 +191,24 @@ export const palletBrief = (x) => {
   return rest;
 };
 
-/* ---------------- Sản lượng (suy diễn như app cũ) ----------------
+/* ---------------- Sản lượng thực nhập (dùng cho báo cáo Sản lượng) ----------------
+ *  Tổng Pallet Log theo ngày làm × công đoạn, KHÔNG suy diễn: chỉ những gì thống kê đã nhập
+ *  (gồm dòng ghi bù, dòng huỷ âm; bỏ dòng CHUYỂN LSX vì không phải sản lượng). */
+export function loggedDaily(t, m = model(t)) {
+  const daily = new Map(); // day -> Map(stepId -> qty)
+  for (const l of t.pallet_log.rows) {
+    const st = m.steps.get(String(l.mo_route_id || '').trim());
+    const day = parseDay(l.work_date) || parseDay(l.created_at);
+    const qty = num(l.qty);
+    if (!st || !day || !qty || isTransferNote(l.note)) continue;
+    let dm = daily.get(day);
+    if (!dm) daily.set(day, (dm = new Map()));
+    dm.set(st.id, (dm.get(st.id) || 0) + qty);
+  }
+  return daily;
+}
+
+/* ---------------- Suy diễn như app cũ (chỉ dùng cho tồn trên chuyền / SL tại tổ) ----------------
  *  E[k] = max(R[k], E[k+1]); cụm/SP vào bước đầu n cái → con xong bước cuối n × tỉ lệ.
  *  Sản lượng ngày = phần tăng của E trong ngày. Dòng CHUYỂN LSX không tính là sản lượng ngày. */
 

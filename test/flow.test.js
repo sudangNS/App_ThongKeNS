@@ -26,7 +26,7 @@ before(async () => {
   installFakeFetch();
   setupEnv();
   h = {};
-  for (const n of ['auth', 'scan', 'output', 'pallet', 'handover', 'wip', 'report', 'transfer']) h[n] = (await import(`../api/${n}.js`)).default;
+  for (const n of ['auth', 'scan', 'output', 'pallet', 'handover', 'wip', 'report', 'transfer', 'log']) h[n] = (await import(`../api/${n}.js`)).default;
 });
 
 async function call(name, { method = 'GET', url = '/', body, cookie } = {}) {
@@ -179,7 +179,7 @@ test('màn chi tiết: SL nhận vào / đang làm / đã giao tại tổ', asyn
   assert.deepEqual([sc.stats.inQty, sc.stats.outQty, sc.stats.wip], [120, 100, 20]);
 });
 
-test('sản lượng: tổ tính ở bước ra tổ, suy diễn công đoạn bị bỏ qua', async () => {
+test('sản lượng: tổ tính theo SL đã nhập ở công đoạn cuối của tổ', async () => {
   const r = await call('report', { url: '/api/report?period=day', cookie: await as('admin@ns.vn') });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const sc = r.json.teams.find((x) => x.code === 'SC');
@@ -248,4 +248,20 @@ test('nhập nhảy cóc: đồng ý ghi bù các công đoạn bị bỏ qua', 
   const n1 = SHEETS['Pallet Log'].length;
   await call('output', { method: 'POST', cookie: tk, body: { action: 'add', code: `${W2}-SC`, new_pallet: { no: 'NC2' }, entries: [{ id: s2.id, qty: 5 }], confirm: true } });
   assert.equal(SHEETS['Pallet Log'].length - n1, 1);
+});
+
+test('nhật ký thống kê: dòng thời gian trong ngày, mới nhất trước, lọc tổ', async () => {
+  const admin = await as('admin@ns.vn');
+  const r = await call('log', { url: '/api/log', cookie: admin });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const ev = r.json.events;
+  assert.ok(ev.length > 0);
+  assert.ok(ev.every((e, i) => i === 0 || ev[i - 1].time >= e.time), 'sắp xếp mới nhất trước');
+  assert.ok(ev.some((e) => e.type === 'add'));
+  assert.ok(ev.some((e) => e.type === 'transfer'));
+  assert.ok(ev.some((e) => e.type === 'deliver'));
+  assert.ok(ev.some((e) => e.type === 'fill'));
+  const sc = await call('log', { url: '/api/log?team=SC', cookie: admin });
+  assert.ok(sc.json.events.every((e) => e.team === 'SC' || e.toTeam === 'SC'));
+  assert.equal((await call('log', { url: '/api/log?date=xx', cookie: admin })).status, 400);
 });

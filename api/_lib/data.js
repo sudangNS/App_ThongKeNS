@@ -65,16 +65,39 @@ export async function appendObjects(name, header, objs) {
 
 /* ---------------- Tổ & phân quyền ---------------- */
 
-// stage_group trong MO Routing → mã tổ in trên QR (giống app Thong_Ke_NSCN)
+// stage_group trong MO Routing → mã tổ (chỉ dùng dự phòng khi công đoạn chưa có trong Works List)
 const GROUP_CODE = {
   'so che': 'SC', 'tinh che': 'TC', 'lap rap': 'LR',
   'dau': 'DM', 'dau mau': 'DM', 'son': 'DM',
   'dong goi': 'DG', 'bao bi': 'DG',
 };
 
+/**
+ * Tổ phụ trách 1 công đoạn của MO Routing.
+ *  1. Theo stage_group (Sơ chế → SC, Tinh chế → TC, …).
+ *  2. Phân công lại trong Works List: dòng có team_id khác nhóm gốc của work_id
+ *     (VD "TC01 Bào 4 mặt" đặt team_id = T-SC) → công đoạn cùng tên thuộc nhóm gốc đó chuyển sang tổ mới.
+ *     Chỉ áp cho đúng nhóm gốc, để công đoạn trùng tên ở nhóm khác không bị kéo theo
+ *     (VD "Chà nhám" của Dầu màu trong quy trình Nhúng – Nhúng vẫn thuộc DM, không phải "Chà nhám" TC14).
+ *  3. stage_group không nhận ra → tra Works List theo tên công đoạn.
+ */
 export function teamCoder(t) {
-  const byWork = new Map(t.works.rows.map((w) => [norm(w.work_name), teamIdToCode(w.team_id)]));
-  return (r) => GROUP_CODE[norm(r.stage_group)] || byWork.get(norm(r.stage)) || '';
+  const byName = new Map();  // tên công đoạn → tổ (Works List)
+  const moved = new Map();   // "nhóm gốc|tên" → tổ mới
+  for (const w of t.works.rows) {
+    const code = teamIdToCode(w.team_id);
+    const name = norm(w.work_name);
+    if (!code || !name) continue;
+    if (!byName.has(name)) byName.set(name, code);
+    const origin = /^([A-Z]{2,3})\d/i.exec(String(w.work_id || '').trim())?.[1]?.toUpperCase();
+    if (origin && origin !== code) moved.set(`${origin}|${name}`, code);
+  }
+  return (r) => {
+    const name = norm(r.stage);
+    const g = GROUP_CODE[norm(r.stage_group)];
+    if (g) return moved.get(`${g}|${name}`) || g;
+    return byName.get(name) || '';
+  };
 }
 
 export const teamIdToCode = (id) => String(id || '').trim().replace(/^T-/i, '').toUpperCase();

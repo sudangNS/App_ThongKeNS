@@ -432,3 +432,17 @@ dialog.sheet-dlg {
 .ex-ok { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--brand-soft); color: var(--good); font-weight: 700; }
 .ack { display: flex; gap: 8px; align-items: center; font-weight: 700; color: var(--text); margin-top: 6px; }
 .ack input { width: 22px; height: 22px; min-height: 0; accent-color: var(--brand); }
+
+/* Nhật ký thống kê – dòng thời gian */
+.badge.bad { background: var(--bad-soft); color: var(--bad); }
+.badge.info { background: var(--lv-cum); color: var(--lv-cum-ink); }
+#v-log .tiles { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 420px) { #v-log .tiles { grid-template-columns: repeat(2, 1fr); } #v-log .tiles .tile:first-child { grid-column: auto; } }
+.tl-list { position: relative; }
+.tl-item { display: grid; grid-template-columns: 44px 1fr; gap: 8px; position: relative; }
+.tl-item::before { content: ""; position: absolute; left: 21px; top: 0; bottom: 0; width: 2px; background: var(--line); }
+.tl-time { position: relative; z-index: 1; font-size: 12px; font-weight: 700; color: var(--muted); padding-top: 12px; text-align: center; background: var(--card); align-self: start; }
+.tl-body { min-width: 0; }
+.tl-q { font-weight: 700; font-size: 16px; white-space: nowrap; }
+.tl-q.neg { color: var(--bad); }
+.tl-cancel .tl-body, .tl-transfer .tl-body { opacity: .8; }

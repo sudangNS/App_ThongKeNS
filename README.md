@@ -19,7 +19,10 @@ App cũng nhận dạng ngắn `LSX-02-1626-03-W003-TC` và mã công đoạn `m
 | DM | Dầu | T-DM |
 | DG | Đóng gói | T-DG |
 
-- Chỉ hiện và chỉ nhận các công đoạn của chi tiết **có `stage_group` thuộc tổ trong mã**. Server kiểm tra lại, nên không thể nhập lẫn công đoạn của tổ khác.
+- Tổ của công đoạn = theo `stage_group`, **trừ khi Works List phân công lại**: dòng Works List có `team_id` khác nhóm gốc của `work_id`
+  (VD `TC01 Bào 4 mặt` đặt `team_id = T-SC`) → công đoạn cùng tên thuộc nhóm gốc đó chuyển sang tổ mới. Công đoạn trùng tên ở nhóm khác
+  không bị ảnh hưởng (VD "Chà nhám" của Dầu màu vẫn thuộc DM). Pallet mở trước khi đổi phân công vẫn được nhận đúng tổ theo SL đã nhập.
+- Chỉ hiện và chỉ nhận các công đoạn của chi tiết **thuộc tổ trong mã**. Server kiểm tra lại, nên không thể nhập lẫn công đoạn của tổ khác.
 - Quét mã không có hậu tố tổ thì app vẫn hiện thông tin và cho chọn tổ.
 - Quét được bằng camera điện thoại, máy quét cầm tay (gõ vào ô + Enter) hoặc mở link `/?code=…`.
 
@@ -70,7 +73,12 @@ Tab dưới đáy: **Quét · Việc · Trên chuyền · Sản lượng · Thê
   Khác tổ → *Chờ làm* ở đầu vào tổ sau (gồm hàng đã nhận nhưng tổ sau chưa khai báo); cùng tổ → *đang làm dở*; xong bước cuối chi tiết/cụm → *Chờ ráp* ở tổ ráp.
   Phần trên pallet chưa giao / đã giao chưa nhận vẫn tính ở tổ giao. Lọc tổ; tổng m³ gỗ, chi tiết/cụm/SP; tuổi tồn FIFO, cảnh báo ≥ 3 ngày.
 - **Sản lượng** ngày/tuần/tháng: cùng quy tắc với app Thong_Ke_NSCN – công đoạn bỏ qua suy ra từ công đoạn sau, cụm/SP đã vào ráp thì chi tiết con tính đã xong;
-  SL tổ = SL ở bước cuối của tổ trên từng chi tiết; m³ tinh theo `BOM Wood.m3_finish`; toàn nhà máy = SP xong đóng gói; so với kỳ trước.
+  **SL tổ = SL ở công đoạn CUỐI CÙNG của tổ trong quy trình** (chi tiết → cụm → SP). Tổ còn công đoạn phía sau thì bước trước chưa tính:
+  Dầu màu chỉ tính Nhúng dầu / Nhúng dầu 2 (không tính Cán dầu); Lắp ráp chỉ tính Ráp thành phẩm nếu SP có công đoạn này, không thì tính Nguội của cụm.
+  Mỗi món gỗ tính cho mỗi tổ đúng 1 lần nên m³ không cộng trùng. m³ tinh theo `BOM Wood.m3_finish`; toàn nhà máy = SP xong đóng gói; so với kỳ trước.
+- **Nhật ký thống kê** (nút *Nhật ký* ở tab Sản lượng, hoặc tab Thêm): dòng thời gian trong 1 ngày theo giờ bấm lưu, mới nhất trước, nhóm theo giờ –
+  nhập SL, ghi bù công đoạn bỏ qua, huỷ dòng, chuyển LSX, giao / nhận / trả lại pallet. Lọc theo tổ và loại; dòng nhập lùi ngày có nhãn “ngày làm”;
+  nhãn “tính SL” cho công đoạn được cộng vào sản lượng tổ. Chạm 1 dòng để mở chi tiết.
 - **Chuyển LSX** (thống kê/quản lý): chỉ chi tiết, chỉ giữa 2 LSX cùng `bom_line_id`, SL ≤ số đã ghi ở mọi công đoạn chuyển.
   Ghi tab Transfer + cặp dòng Pallet Log −SL / +SL (`note = "CHUYỂN <id> …"`), không tính vào sản lượng ngày, không huỷ được – hoàn tác bằng chuyển ngược lại.
 ## Triển khai (làm theo đúng thứ tự)

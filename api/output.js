@@ -9,7 +9,7 @@ import { handler, send, readBody, HttpError, newId, vnNow, textCell, norm, num, 
 import { load, appendObjects } from './_lib/data.js';
 import { requireUser } from './_lib/session.js';
 import { buildContext, SCAN_TABLES, CANCEL_PREFIX } from './_lib/domain.js';
-import { isTransferNote } from './_lib/flow.js';
+import { isTransferNote, SKIP_NOTE } from './_lib/flow.js';
 
 const MAX_QTY = 100_000;
 const BACKDATE = () => Number(env('MAX_BACKDATE_DAYS') || 7);
@@ -123,7 +123,7 @@ async function add(body, ctx, acc, t) {
   return null;
 }
 
-export const SKIP_NOTE = 'Bù CĐ bỏ qua';
+export { SKIP_NOTE };
 
 /**
  * Công đoạn trong tổ bị bỏ trống nằm trước công đoạn có nhập → SL cần ghi bù.

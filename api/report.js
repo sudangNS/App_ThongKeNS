@@ -1,11 +1,14 @@
 // GET /api/report?period=day|week|month&date=YYYY-MM-DD
-// Sản lượng theo tổ và toàn nhà máy, cùng quy tắc với app Thong_Ke_NSCN:
-//  - SL của tổ = phần tăng (đã suy diễn) ở bước "ra tổ" của từng chi tiết/cụm/SP (bước cuối của tổ trên chi tiết đó).
-//  - m³ = SL × m³ tinh / 1 đơn vị (BOM Wood). Toàn nhà máy = SP xong công đoạn cuối (đóng gói).
-//  - Dòng CHUYỂN LSX không tính là sản lượng.
+// Sản lượng theo tổ và toàn nhà máy:
+//  - SL của tổ = tổng SL thống kê ĐÃ NHẬP (Pallet Log, theo ngày làm) ở công đoạn CUỐI CÙNG của tổ trong quy trình
+//    (s.count, xem flow.js) – tức lúc hàng hoàn thành ở tổ, rời tổ đi tiếp. Tổ còn công đoạn phía sau (cùng chi tiết
+//    hoặc trên cụm/SP cha) thì bước trước chưa tính. VD Dầu màu chỉ tính Nhúng dầu, không tính Cán dầu.
+//  - KHÔNG suy diễn (cụm đã ráp không tự cộng sản lượng cho chi tiết con chưa nhập) → không bị dồn / nhân số.
+//  - m³ = SL × m³ tinh / 1 đơn vị (BOM Wood). Bảng công đoạn của tổ tính m³ cho mọi công đoạn (chỉ để theo dõi).
+//  - Toàn nhà máy = SP nhập ở công đoạn cuối (đóng gói). Dòng CHUYỂN LSX không tính; dòng HUỶ trừ đúng ngày làm.
 import { handler, send, HttpError, vnNow } from './_lib/util.js';
 import { requireUser } from './_lib/session.js';
-import { model, production } from './_lib/flow.js';
+import { model, loggedDaily } from './_lib/flow.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const toD = (k) => new Date(Date.UTC(+k.slice(0, 4), +k.slice(5, 7) - 1, +k.slice(8, 10)));
@@ -47,7 +50,7 @@ export default handler({
 
     const { t } = await requireUser(req, ['mo_routing', 'mo', 'mo_detail', 'bom_wood', 'pallet_log']);
     const m = model(t);
-    const { daily } = production(t, m);
+    const daily = loggedDaily(t, m);
     const p = periodOf(period, date);
     const days = dayList(p.from, p.to);
 
@@ -72,10 +75,10 @@ export default handler({
         const tm = teams.get(s.team);
         if (tm && inCur) {
           // Bảng công đoạn của tổ: mọi bước (không chỉ bước ra tổ)
-          const st = tm.stages.get(s.stage) || { stage: s.stage, qty: 0, order: s.idx };
-          st.qty += q; tm.stages.set(s.stage, st);
+          const st = tm.stages.get(s.stage) || { stage: s.stage, qty: 0, m3: 0, order: s.idx, count: false };
+          st.qty += q; st.m3 += q * s.part.m3f; st.count ||= s.count; tm.stages.set(s.stage, st);
         }
-        if (tm && s.exit) {
+        if (tm && s.count) {
           addTo(inCur ? tm.cur : tm.prev, s, q);
           if (inCur) tm.series[di] += q * s.part.m3f;
         }

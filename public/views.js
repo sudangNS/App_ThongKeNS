@@ -193,7 +193,7 @@ async function showReport() {
   repState.date = r.date;
   store.set('repPeriod', r.period);
   const f = r.factory;
-  v.innerHTML = `<h1 class="page-title">Sản lượng</h1>
+  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Sản lượng</h1><button class="btn sm" id="rep-log">Nhật ký</button></div>
     <div class="seg" role="group" aria-label="Kỳ">
       ${[['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng']].map(([k, n]) => `<button data-period="${k}" aria-pressed="${r.period === k}">${n}</button>`).join('')}
     </div>
@@ -215,15 +215,98 @@ async function showReport() {
         <div class="small muted">${fmt(x.cur.ct)} chi tiết · ${fmt(x.cur.cum)} cụm · ${fmt(x.cur.sp)} SP · kỳ trước ${fmt3(x.prev.m3)} m³</div>
       </button>
       ${bars(x.series, r.days)}
-      ${repState.open === x.code ? (x.stages.length ? `<table class="tbl"><thead><tr><th>Công đoạn</th><th>SL</th></tr></thead>
-        <tbody>${x.stages.map((s) => `<tr><td>${esc(s.stage)}</td><td>${fmt(s.qty)}</td></tr>`).join('')}</tbody></table>` : '<p class="small muted">Không có số liệu.</p>') : ''}
+      ${repState.open === x.code ? (x.stages.length ? `<table class="tbl"><thead><tr><th>Công đoạn</th><th>m³</th></tr></thead>
+        <tbody>${x.stages.map((s) => `<tr><td>${esc(s.stage)}${s.count ? ' <span class="badge">tính SL</span>' : ''}<div class="small muted">${fmt(s.qty)} cái</div></td><td>${fmt3(s.m3)}</td></tr>`).join('')}</tbody></table>
+        <p class="small muted">Chỉ công đoạn có nhãn “tính SL” (công đoạn cuối của tổ) được cộng vào sản lượng tổ; các công đoạn khác chỉ để theo dõi tiến độ, không cộng dồn.</p>` : '<p class="small muted">Không có số liệu.</p>') : ''}
     </div>`).join('')}
-    <p class="small muted">SL tổ = số qua công đoạn cuối của tổ trên từng chi tiết; công đoạn bỏ qua được suy ra từ công đoạn sau (giống báo cáo Thống kê NSCN). m³ tinh theo BOM.</p>`;
+    <p class="small muted">SL tổ = số thống kê đã nhập ở công đoạn CUỐI CÙNG của tổ (hàng hoàn thành, rời tổ), theo ngày làm. Tổ còn công đoạn phía sau (VD Dầu màu: Cán dầu → Lắp ráp → Nhúng dầu) thì chỉ tính công đoạn cuối (Nhúng dầu). Không tự suy diễn: công đoạn cuối chưa nhập thì chưa có sản lượng. m³ tinh theo BOM.</p>`;
+  $('#rep-log', v).addEventListener('click', () => goTab('log', repState.period === 'day' && repState.date ? `&date=${repState.date}` : ''));
   $$('[data-period]', v).forEach((b) => b.addEventListener('click', () => { repState.period = b.dataset.period; showReport(); }));
   $$('[data-shift]', v).forEach((b) => b.addEventListener('click', () => { repState.date = shiftDate(repState.date, repState.period, Number(b.dataset.shift)); showReport(); }));
   $('#rep-date', v).addEventListener('change', (e) => { if (e.target.value) { repState.date = e.target.value; showReport(); } });
   $$('[data-open-team]', v).forEach((b) => b.addEventListener('click', () => { repState.open = repState.open === b.dataset.openTeam ? '' : b.dataset.openTeam; showReport(); }));
   $$('.bars .b', v).forEach((b) => b.addEventListener('click', () => toast(b.dataset.tip)));
+}
+
+/* ---------------- Nhật ký thống kê (dòng thời gian) ---------------- */
+
+const logState = { team: store.get('logTeam', ''), type: '' };
+const LOG_TYPE = {
+  add: ['Nhập SL', ''], fill: ['Ghi bù CĐ', ''], cancel: ['Huỷ dòng', 'bad'], transfer: ['Chuyển LSX', 'off'],
+  deliver: ['Giao pallet', 'info'], receive: ['Nhận pallet', 'info'], return: ['Trả lại', 'warn'],
+};
+const LOG_FILTER = [['', 'Tất cả'], ['sl', 'Nhập SL'], ['hand', 'Giao nhận']];
+
+function logEvent(e) {
+  const [label, cls] = LOG_TYPE[e.type] || [e.type, ''];
+  const hand = ['deliver', 'receive', 'return'].includes(e.type);
+  const what = hand
+    ? `${esc(e.teamName)} · ${esc(e.stage)} → <b>${esc(e.toTeamName || '—')}</b>${e.toStage ? ` · ${esc(e.toStage)}` : ''}`
+    : `${esc(e.teamName)} · ${e.stepNo ? `${e.stepNo}. ` : ''}${esc(e.stage)}${e.count ? ' <span class="badge">tính SL</span>' : ''}`;
+  return `<li class="tl-item tl-${esc(e.type)}">
+    <div class="tl-time">${esc(e.time.slice(0, 5))}</div>
+    <button class="item tl-body" data-open="${esc(e.code)}">
+      <div class="row gap"><span class="badge ${cls}">${label}</span><b class="grow">${esc(e.partName)}</b>
+        <span class="tl-q${e.qty < 0 ? ' neg' : ''}">${e.qty > 0 && !hand ? '+' : ''}${fmt(e.qty)}</span></div>
+      <div class="small">${what}</div>
+      <div class="small muted">${lvTag(e.level)} ${esc(e.moNo)}${e.lsxStt ? ` · dòng ${esc(e.lsxStt)}` : ''}${e.pallet ? ` · pallet ${esc(e.pallet)}` : ''}${e.ng ? ` · NG ${fmt(e.ng)}` : ''}</div>
+      <div class="small muted">${esc(e.by)}${e.worker ? ` · CN: ${esc(e.worker)}` : ''}${e.workDate ? ` · <span class="badge warn">ngày làm ${esc(fmtDate(e.workDate))}</span>` : ''}</div>
+      ${e.note && e.type !== 'fill' ? `<div class="small muted">“${esc(e.note)}”</div>` : ''}
+    </button>
+  </li>`;
+}
+
+async function showLog() {
+  show('v-log');
+  const v = $('#v-log');
+  const q = new URLSearchParams(location.search);
+  const date = q.get('date') || '';
+  loading(v);
+  let r;
+  try {
+    r = await api(`/api/log?${new URLSearchParams({ ...(date ? { date } : {}), ...(logState.team ? { team: logState.team } : {}) })}`);
+  } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
+  const pick = (e) => !logState.type || (logState.type === 'hand' ? ['deliver', 'receive', 'return'].includes(e.type) : !['deliver', 'receive', 'return'].includes(e.type));
+  const list = r.events.filter(pick);
+  // Nhóm theo giờ để dễ dò theo ca
+  const groups = [];
+  for (const e of list) {
+    const h = e.time.slice(0, 2) || '--';
+    if (!groups.length || groups.at(-1).h !== h) groups.push({ h, items: [] });
+    groups.at(-1).items.push(e);
+  }
+  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Nhật ký thống kê</h1><button class="btn sm" id="log-back">Sản lượng</button></div>
+    <div class="row gap datebar">
+      <button class="btn sm" data-shift="-1" aria-label="Ngày trước">◀</button>
+      <label class="grow center-text"><b>${esc(fmtDate(r.date))}${r.date === r.today ? ' · hôm nay' : ''}</b><input type="date" id="log-date" value="${esc(r.date)}" max="${esc(r.today)}" aria-label="Chọn ngày"></label>
+      <button class="btn sm" data-shift="1" aria-label="Ngày sau" ${r.date >= r.today ? 'disabled' : ''}>▶</button>
+    </div>
+    <div class="chips" role="group" aria-label="Lọc tổ">
+      <button class="fchip" data-team="" aria-pressed="${!logState.team}">Tất cả tổ</button>
+      ${r.teams.map((x) => `<button class="fchip" data-team="${esc(x.code)}" aria-pressed="${logState.team === x.code}">${esc(x.name.replace(/^Tổ /, ''))}</button>`).join('')}
+    </div>
+    <div class="seg" role="group" aria-label="Loại">
+      ${LOG_FILTER.map(([k, n]) => `<button data-type="${k}" aria-pressed="${logState.type === k}">${n}</button>`).join('')}
+    </div>
+    <div class="tiles">
+      <div class="tile"><b>${fmt(r.sum.lines)}</b><span>dòng nhập SL</span></div>
+      <div class="tile"><b>${fmt(r.sum.counted)}</b><span>SL ở CĐ tính SL</span></div>
+      <div class="tile"><b>${fmt3(r.sum.m3)}</b><span>m³ (theo dòng nhập)</span></div>
+      <div class="tile"><b>${fmt(r.sum.people)}</b><span>người nhập</span></div>
+    </div>
+    ${groups.length ? groups.map((g) => `<div class="card tl">
+      <div class="sec-label">${esc(g.h)}:00 – ${esc(g.h)}:59 · ${g.items.length} ghi nhận</div>
+      <ul class="list tl-list">${g.items.map(logEvent).join('')}</ul></div>`).join('')
+    : '<div class="card"><p class="muted">Không có ghi nhận nào trong ngày này.</p></div>'}
+    ${r.more ? `<p class="small muted">… và ${fmt(r.more)} ghi nhận cũ hơn trong ngày (lọc theo tổ để xem hết).</p>` : ''}
+    <p class="small muted">Theo giờ bấm lưu trên app (mới nhất ở trên). “Ngày làm” khác ngày đang xem = nhập lùi ngày. Sản lượng tổ trong báo cáo được suy diễn từ các dòng này (công đoạn bỏ qua tự bù), nên có thể chênh với tổng ở đây.</p>`;
+  const goDate = (d) => goTab('log', `&date=${d}`);
+  $$('[data-shift]', v).forEach((b) => b.addEventListener('click', () => goDate(shiftDate(r.date, 'day', Number(b.dataset.shift)))));
+  $('#log-date', v).addEventListener('change', (e) => { if (e.target.value) goDate(e.target.value); });
+  $$('[data-team]', v).forEach((b) => b.addEventListener('click', () => { logState.team = b.dataset.team; store.set('logTeam', logState.team); showLog(); }));
+  $$('[data-type]', v).forEach((b) => b.addEventListener('click', () => { logState.type = b.dataset.type; showLog(); }));
+  $('#log-back', v).addEventListener('click', () => goTab('report'));
+  $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
 }
 
 /* ---------------- Thêm ---------------- */
@@ -251,6 +334,7 @@ function showMore() {
     </div>
     <div class="card menu">
       ${canTransfer() ? '<button class="item" data-go-tab="transfer">Chuyển chi tiết giữa LSX<span class="small muted">Cùng BOM, có nhật ký</span></button>' : ''}
+      <button class="item" data-go-tab="log">Nhật ký thống kê<span class="small muted">Dòng thời gian nhập SL, giao nhận</span></button>
       <button class="item" data-go-tab="work">Pallet bị trả lại / việc của tôi</button>
       ${installEvt ? '<button class="item" id="more-install">Cài app vào điện thoại</button>' : ''}
       <button class="item danger" id="more-logout">Đăng xuất</button>
