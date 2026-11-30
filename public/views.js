@@ -215,17 +215,43 @@ async function showReport() {
         <div class="small muted">${fmt(x.cur.ct)} chi tiết · ${fmt(x.cur.cum)} cụm · ${fmt(x.cur.sp)} SP · kỳ trước ${fmt3(x.prev.m3)} m³</div>
       </button>
       ${bars(x.series, r.days)}
-      ${repState.open === x.code ? (x.stages.length ? `<table class="tbl"><thead><tr><th>Công đoạn</th><th>m³</th></tr></thead>
-        <tbody>${x.stages.map((s) => `<tr><td>${esc(s.stage)}${s.count ? ' <span class="badge">tính SL</span>' : ''}<div class="small muted">${fmt(s.qty)} cái</div></td><td>${fmt3(s.m3)}</td></tr>`).join('')}</tbody></table>
-        <p class="small muted">Chỉ công đoạn có nhãn “tính SL” (công đoạn cuối của tổ) được cộng vào sản lượng tổ; các công đoạn khác chỉ để theo dõi tiến độ, không cộng dồn.</p>` : '<p class="small muted">Không có số liệu.</p>') : ''}
+      ${repState.open === x.code ? (x.stages.length ? `<div class="rep-stages">${x.stages.map((s) => `<details data-stage="${esc(s.stage)}" data-team="${esc(x.code)}">
+          <summary><span class="grow">${esc(s.stage)}<span class="small muted rep-sub">${fmt(s.qty)} cái${s.cm3 ? ` · cuối tổ ${s.cm3 === s.m3 ? 'toàn bộ' : `${fmt3(s.cm3)} m³`}` : ''}</span></span>
+            <b class="small">${fmt3(s.m3)} m³</b></summary>
+          <div class="rep-detail"></div>
+        </details>`).join('')}</div>
+        <p class="small muted">Bấm vào công đoạn để xem các chi tiết đã chạy qua trong kỳ, nhóm theo LSX → sản phẩm. “Cuối tổ” = phần SL mà công đoạn này là công đoạn cuối cùng của tổ <b>đối với chính chi tiết đó</b> trong quy trình – chỉ phần này cộng vào sản lượng tổ.</p>` : '<p class="small muted">Không có số liệu.</p>') : ''}
     </div>`).join('')}
-    <p class="small muted">SL tổ = số thống kê đã nhập ở công đoạn CUỐI CÙNG của tổ (hàng hoàn thành, rời tổ), theo ngày làm. Tổ còn công đoạn phía sau (VD Dầu màu: Cán dầu → Lắp ráp → Nhúng dầu) thì chỉ tính công đoạn cuối (Nhúng dầu). Không tự suy diễn: công đoạn cuối chưa nhập thì chưa có sản lượng. m³ tinh theo BOM.</p>`;
+    <p class="small muted">SL tổ = cộng theo từng chi tiết / cụm / SP: số thống kê đã nhập ở công đoạn CUỐI CÙNG thuộc tổ trong quy trình công đoạn của chính nó (hàng hoàn thành, rời tổ), theo ngày làm. Mỗi chi tiết có công đoạn cuối riêng (VD chi tiết này kết thúc TC ở Chà nhám, chi tiết khác ở Khoan). Tổ còn công đoạn phía sau trên cụm/SP cha (VD Dầu màu: Cán dầu → Lắp ráp → Nhúng dầu) thì chỉ tính công đoạn sau cùng. Không tự suy diễn. m³ tinh theo BOM.</p>`;
   $('#rep-log', v).addEventListener('click', () => goTab('log', repState.period === 'day' && repState.date ? `&date=${repState.date}` : ''));
   $$('[data-period]', v).forEach((b) => b.addEventListener('click', () => { repState.period = b.dataset.period; showReport(); }));
   $$('[data-shift]', v).forEach((b) => b.addEventListener('click', () => { repState.date = shiftDate(repState.date, repState.period, Number(b.dataset.shift)); showReport(); }));
   $('#rep-date', v).addEventListener('change', (e) => { if (e.target.value) { repState.date = e.target.value; showReport(); } });
   $$('[data-open-team]', v).forEach((b) => b.addEventListener('click', () => { repState.open = repState.open === b.dataset.openTeam ? '' : b.dataset.openTeam; showReport(); }));
   $$('.bars .b', v).forEach((b) => b.addEventListener('click', () => toast(b.dataset.tip)));
+  $$('.rep-stages details', v).forEach((d) => d.addEventListener('toggle', () => { if (d.open) loadStageDetail(d, r); }));
+}
+
+/** Chi tiết đã chạy qua 1 công đoạn trong kỳ đang xem, nhóm LSX → sản phẩm (tải khi mở). */
+async function loadStageDetail(d, r) {
+  const box = $('.rep-detail', d);
+  if (box.dataset.loaded) return;
+  box.dataset.loaded = '1';
+  loading(box);
+  let x;
+  try {
+    x = await api(`/api/report?period=${r.period}&date=${r.date}&team=${encodeURIComponent(d.dataset.team)}&stage=${encodeURIComponent(d.dataset.stage)}`);
+  } catch (e) { delete box.dataset.loaded; if (e.status !== 401) box.innerHTML = failBox(e); return; }
+  box.innerHTML = x.groups.length ? x.groups.map((mo) => `<div class="rep-mo">
+      <div class="row gap rep-mo-h"><b class="grow">${esc(mo.moNo)}</b><span class="small">${fmt3(mo.m3)} m³</span></div>
+      ${mo.products.map((pr) => `<div class="rep-sp">
+        <div class="row gap small"><span class="grow">${pr.lsxStt ? `Dòng ${esc(pr.lsxStt)} · ` : ''}<b>${esc(pr.product)}</b></span><span class="muted">${fmt3(pr.m3)} m³</span></div>
+        <ul class="rep-parts">${pr.parts.map((p) => `<li class="row gap">
+          ${lvTag(p.level)}<span class="grow">${esc(p.name)}${p.count ? ' <span class="badge">cuối tổ</span>' : ''}</span>
+          <span class="small right-text">${fmt(p.qty)}${p.required ? `<span class="muted">/${fmt(p.required)}</span>` : ''}<br><span class="muted">${fmt3(p.m3)} m³</span></span>
+        </li>`).join('')}</ul>
+      </div>`).join('')}
+    </div>`).join('') : '<p class="small muted">Không có chi tiết.</p>';
 }
 
 /* ---------------- Nhật ký thống kê (dòng thời gian) ---------------- */

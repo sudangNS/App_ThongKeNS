@@ -115,3 +115,25 @@ test('báo cáo sản lượng dùng SL đã nhập, không suy diễn cho công
   assert.equal(day.get(`${CT}-S02`), undefined); // Bào 4 mặt không tự sinh từ Chà nhám / Lắp ráp cụm
   assert.equal(day.size, 2);
 });
+
+test('công đoạn cuối của tổ xác định theo từng chi tiết, không theo tên công đoạn + chi tiết theo công đoạn nhóm LSX → SP', async () => {
+  const CT2 = 'L-01-W003';
+  const rows = [...ROUTING,
+    step(CT2, 'CT', CUM, 1, 'Cắt thô', 'Sơ chế'),
+    step(CT2, 'CT', CUM, 2, 'Bào 4 mặt', 'Tinh chế'),
+    step(CT2, 'CT', CUM, 3, 'Cắt tinh', 'Tinh chế'), // chi tiết này không có Chà nhám → TC kết thúc ở Cắt tinh
+  ];
+  const logs = [
+    { ...LOG_HEAD, log_id: 'a', pallet_id: 'p', mo_route_id: `${CT}-S03`, work_date: '23/11/2026', qty: '8', created_at: '23/11/2026 08:00:00' },
+    { ...LOG_HEAD, log_id: 'b', pallet_id: 'q', mo_route_id: `${CT2}-S03`, work_date: '23/11/2026', qty: '6', created_at: '23/11/2026 09:00:00' },
+  ];
+  const t = { ...tables([], logs), mo_routing: tbl(rows) };
+  const m = model(t);
+  assert.equal(m.steps.get(`${CT}-S03`).count, false); // CT còn Chà nhám
+  assert.equal(m.steps.get(`${CT2}-S03`).count, true); // CT2: Cắt tinh là công đoạn cuối của TC
+  const { stageDetail } = await import('../api/report.js');
+  const g = stageDetail(m, loggedDaily(t, m), { from: '2026-11-23', to: '2026-11-23' }, 'TC', 'Cắt tinh');
+  assert.equal(g.length, 1);
+  const parts = g[0].products[0].parts;
+  assert.deepEqual(parts.map((p) => [p.ref, p.qty, p.count]), [[CT, 8, false], [CT2, 6, true]]);
+});

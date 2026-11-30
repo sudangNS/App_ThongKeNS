@@ -446,3 +446,15 @@ dialog.sheet-dlg {
 .tl-q { font-weight: 700; font-size: 16px; white-space: nowrap; }
 .tl-q.neg { color: var(--bad); }
 .tl-cancel .tl-body, .tl-transfer .tl-body { opacity: .8; }
+
+/* Sản lượng: chi tiết theo công đoạn (LSX → SP → chi tiết) */
+.rep-stages { margin-top: 8px; }
+.rep-sub { display: block; font-weight: 400; }
+.rep-detail { padding: 0 0 10px; }
+.rep-mo { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+.rep-mo-h { padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.rep-sp { margin-top: 8px; }
+.rep-parts { list-style: none; margin: 4px 0 0; padding: 0; }
+.rep-parts li { padding: 5px 0; border-top: 1px dashed var(--line); align-items: center; }
+.rep-parts li:first-child { border-top: 0; }
+.right-text { text-align: right; white-space: nowrap; }

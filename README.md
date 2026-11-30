@@ -72,10 +72,12 @@ Tab dưới đáy: **Quét · Việc · Trên chuyền · Sản lượng · Thê
 - **Trên chuyền** (tính theo SL như app Thong_Ke_NSCN, không phụ thuộc trạng thái pallet): tồn = SL công đoạn trước đã xong − SL công đoạn sau đã làm.
   Khác tổ → *Chờ làm* ở đầu vào tổ sau (gồm hàng đã nhận nhưng tổ sau chưa khai báo); cùng tổ → *đang làm dở*; xong bước cuối chi tiết/cụm → *Chờ ráp* ở tổ ráp.
   Phần trên pallet chưa giao / đã giao chưa nhận vẫn tính ở tổ giao. Lọc tổ; tổng m³ gỗ, chi tiết/cụm/SP; tuổi tồn FIFO, cảnh báo ≥ 3 ngày.
-- **Sản lượng** ngày/tuần/tháng: cùng quy tắc với app Thong_Ke_NSCN – công đoạn bỏ qua suy ra từ công đoạn sau, cụm/SP đã vào ráp thì chi tiết con tính đã xong;
-  **SL tổ = SL ở công đoạn CUỐI CÙNG của tổ trong quy trình** (chi tiết → cụm → SP). Tổ còn công đoạn phía sau thì bước trước chưa tính:
-  Dầu màu chỉ tính Nhúng dầu / Nhúng dầu 2 (không tính Cán dầu); Lắp ráp chỉ tính Ráp thành phẩm nếu SP có công đoạn này, không thì tính Nguội của cụm.
-  Mỗi món gỗ tính cho mỗi tổ đúng 1 lần nên m³ không cộng trùng. m³ tinh theo `BOM Wood.m3_finish`; toàn nhà máy = SP xong đóng gói; so với kỳ trước.
+- **Sản lượng** ngày/tuần/tháng: **SL tổ = SL đã nhập (Pallet Log, theo ngày làm) ở công đoạn CUỐI CÙNG thuộc tổ trong quy trình của
+  từng chi tiết / cụm / SP** – không cố định theo tên công đoạn, mỗi chi tiết có công đoạn cuối riêng. Không suy diễn (cụm đã ráp không tự cộng cho
+  chi tiết con chưa nhập). Tổ còn công đoạn phía sau trên cụm/SP cha thì bước trước chưa tính: Dầu màu chỉ tính Nhúng dầu / Nhúng dầu 2
+  (không tính Cán dầu); Lắp ráp chỉ tính Ráp thành phẩm nếu SP có công đoạn này, không thì tính Nguội của cụm. Dòng huỷ trừ, chuyển LSX không tính.
+  m³ tinh theo `BOM Wood.m3_finish`; toàn nhà máy = SP xong đóng gói; so với kỳ trước. Mở tổ → bảng công đoạn (m³ qua công đoạn, phần “cuối tổ”);
+  bấm công đoạn → các chi tiết đã chạy qua trong kỳ, nhóm theo LSX → sản phẩm, nhãn “cuối tổ” cho chi tiết mà công đoạn đó là công đoạn cuối của tổ.
 - **Nhật ký thống kê** (nút *Nhật ký* ở tab Sản lượng, hoặc tab Thêm): dòng thời gian trong 1 ngày theo giờ bấm lưu, mới nhất trước, nhóm theo giờ –
   nhập SL, ghi bù công đoạn bỏ qua, huỷ dòng, chuyển LSX, giao / nhận / trả lại pallet. Lọc theo tổ và loại; dòng nhập lùi ngày có nhãn “ngày làm”;
   nhãn “tính SL” cho công đoạn được cộng vào sản lượng tổ. Chạm 1 dòng để mở chi tiết.
