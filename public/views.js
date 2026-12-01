@@ -124,7 +124,7 @@ async function showWip(reload) {
   const teams = d.teams.filter((x) => !wipState.team || x.code === wipState.team);
   const sum = wipState.team ? (teams[0]?.sum || d.total) : d.total;
   const pallets = d.pallets.filter((f) => !wipState.team || f.team === wipState.team);
-  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Trên chuyền</h1><button class="btn sm" id="wip-reload">Tải lại</button></div>
+  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Trên chuyền</h1><button class="btn sm" id="wip-sync">Đồng bộ</button><button class="btn sm" id="wip-reload">Tải lại</button></div>
     <div class="chips" role="group" aria-label="Lọc tổ">
       <button class="fchip" data-team="" aria-pressed="${!wipState.team}">Tất cả</button>
       ${d.teams.map((x) => `<button class="fchip" data-team="${esc(x.code)}" aria-pressed="${wipState.team === x.code}">${esc(x.name.replace(/^Tổ /, ''))} <small>${fmt3(x.sum.m3)}</small></button>`).join('')}
@@ -145,6 +145,7 @@ async function showWip(reload) {
     <p class="small muted">Tồn = số công đoạn trước đã xong − số công đoạn sau đã làm (giống báo cáo Thống kê NSCN). Hàng đã nhận nhưng tổ sau chưa khai báo nằm ở “Chờ làm” của tổ sau; hàng đã giao chưa bấm nhận vẫn ở tổ giao.</p>`;
   $$('[data-team]', v).forEach((b) => b.addEventListener('click', () => { wipState.team = b.dataset.team; store.set('wipTeam', wipState.team); showWip(); }));
   $('#wip-reload', v).addEventListener('click', () => showWip(true));
+  $('#wip-sync', v).addEventListener('click', () => goTab('sync'));
   bindHandover(v);
 }
 
@@ -335,6 +336,163 @@ async function showLog() {
   $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
 }
 
+/* ---------------- Đồng bộ sản xuất ----------------
+   Cho Lắp ráp: cụm ← chi tiết (xong Tinh chế / Cán dầu).  Cho Đóng gói: SP ← cụm (xong Lắp ráp + Nhúng dầu) + CT rời.
+   Theo LSX → SP: cụm/SP nào nghẽn, thiếu chi tiết nào.  Cần dí theo tổ: tổ nào đang giữ phần thiếu, ở công đoạn nào. */
+
+const syncState = { view: store.get('syncView', 'lr'), mode: store.get('syncMode', 'mo'), mo: '', team: store.get('syncTeam', ''), all: false, data: null, focus: '' };
+const SYNC_ST = { block: ['Nghẽn', 'bad'], skew: ['Lệch bộ', 'warn'], ok: ['Đủ bộ', ''], idle: ['Chưa về', 'off'], done: ['Đã xong', 'off'] };
+const SYNC_RANK = { block: 0, skew: 1, ok: 2, idle: 3, done: 4 };
+const SYNC_VIEW = { lr: ['Cho Lắp ráp', 'cụm ← chi tiết'], dg: ['Cho Đóng gói', 'SP ← cụm, CT rời'] };
+
+const stBadge = (s) => { const [n, c] = SYNC_ST[s] || [s, 'off']; return `<span class="badge ${c}">${n}</span>`; };
+/** Nơi đang giữ phần thiếu: "Tinh chế · Chà nhám 5". Bước đầu chưa làm = chưa vào chuyền (CT) / chưa ráp (cụm). */
+const whereText = (w, level) => w.start
+  ? (level === 'CT' ? `chưa vào chuyền (${w.stage})` : `${w.teamName.replace(/^Tổ /, '')} · chưa ${w.stage.toLowerCase()}`)
+  : `${w.teamName.replace(/^Tổ /, '')} · ${w.stage}`;
+
+function syncKid(k, p) {
+  const tgt = Math.max(p.best, 1);
+  return `<li class="sk${k.bottleneck ? ' neck' : ''}">
+    <button class="item" data-open="${esc(k.code)}">
+      <div class="row gap">${lvTag(k.level)}<b class="grow">${esc(k.name)}</b>${k.ratio !== 1 ? `<span class="small muted">×${fmt(k.ratio)}/bộ</span>` : ''}
+        <span class="sk-sets"><b>${fmt(k.sets)}</b> bộ</span></div>
+      <div class="bar${k.bottleneck ? ' neck' : ''}"><i style="width:${pct(k.sets, tgt)}%"></i></div>
+      <div class="small muted">Đã về ${fmtQ(k.arrived)}/${fmtQ(k.need)} (xong ${esc(k.lastStage)})${k.extra ? ` · ${fmtQ(k.extra)} cái chờ lệch bộ` : ''}</div>
+      ${k.short ? `<div class="small sk-short"><b>Thiếu ${fmt(k.short)}</b> để cân bộ → ${k.where.map((w) => `<span class="wchip${w.start ? ' start' : ''}">${esc(whereText(w, k.level))} <b>${fmtQ(w.qty)}</b></span>`).join(' ')}</div>` : ''}
+    </button>
+    ${k.level === 'CUM' && k.short ? `<button class="btn sm" data-sync-cum="${esc(k.ref)}" data-mo="${esc(p.moNo)}">Xem đồng bộ chi tiết của cụm này</button>` : ''}
+  </li>`;
+}
+
+function syncParent(p) {
+  const necks = p.kids.filter((k) => k.bottleneck);
+  const after = p.steps.length > 1 ? `<div class="small muted">${p.steps.map((s) => `${esc(s.stage)} ${fmtQ(s.done)}`).join(' → ')}${p.pack?.wait ? ` · <b>chờ đóng gói ${fmtQ(p.pack.wait)}</b>` : ''}</div>` : '';
+  const open = p.status === 'block' || p.ref === syncState.focus;
+  return `<details class="sp st-${p.status}" ${open ? 'open' : ''} data-ref="${esc(p.ref)}">
+    <summary><div class="grow">
+      <div class="row gap wrap">${stBadge(p.status)}${lvTag(p.level)}<b class="grow">${esc(p.name)}</b>
+        <span class="sp-ready"><b>${fmt(p.ready)}</b> <small>bộ ráp ngay</small></span></div>
+      <div class="small">Đã ${esc(p.consumer.stage.toLowerCase())} <b>${fmtQ(p.done)}</b>/${fmt(p.need)} · đủ bộ ${fmt(p.kit)}${p.gap ? ` · <b class="neg">lệch ${fmt(p.gap)} bộ</b>` : ''}${p.extraM3 > 0.0005 ? ` · ${fmt3(p.extraM3)} m³ chờ` : ''}</div>
+      ${necks.length ? `<div class="small sk-short">Dí: ${necks.map((k) => `<b>${esc(k.name)}</b> ${fmt(k.short)}`).join(', ')}</div>` : ''}
+    </div></summary>
+    ${after}
+    <ul class="list sk-list">${p.kids.map((k) => syncKid(k, p)).join('')}</ul>
+    <button class="btn sm" data-open="${esc(p.code)}">Mở ${esc(LV_NAME[p.level] || '')} ${esc(p.name)} (${esc(p.consumer.teamName)})</button>
+  </details>`;
+}
+
+function syncByMo(list) {
+  if (!list.length) return '<div class="card"><p class="muted">Không có cụm / SP nào đang có hàng về. Bấm “Hiện cả chưa về / đã xong” để xem toàn bộ.</p></div>';
+  const mos = new Map();
+  for (const p of list) {
+    if (!mos.has(p.moNo)) mos.set(p.moNo, { moNo: p.moNo, due: p.due, lines: new Map() });
+    const mo = mos.get(p.moNo);
+    const key = p.detailId || p.product;
+    if (!mo.lines.has(key)) mo.lines.set(key, { lsxStt: p.lsxStt, product: p.product, due: p.due, items: [] });
+    mo.lines.get(key).items.push(p);
+  }
+  return [...mos.values()].map((mo) => `<div class="sync-mo">
+    <div class="row gap sync-mo-h"><b class="grow">LSX ${esc(mo.moNo)}</b>${mo.due ? `<span class="small muted">hạn ${esc(fmtDate(mo.due))}</span>` : ''}</div>
+    ${[...mo.lines.values()].map((ln) => {
+      ln.items.sort((a, b) => SYNC_RANK[a.status] - SYNC_RANK[b.status] || b.gap - a.gap);
+      return `<div class="card sync-line">
+        <div class="row gap"><span class="grow"><span class="sec-label">${ln.lsxStt ? `Dòng ${esc(ln.lsxStt)}` : 'Sản phẩm'}</span> <b>${esc(ln.product)}</b></span>
+          ${ln.due && ln.due !== mo.due ? `<span class="small muted">hạn ${esc(fmtDate(ln.due))}</span>` : ''}</div>
+        ${ln.items.map(syncParent).join('')}
+      </div>`;
+    }).join('')}
+  </div>`).join('');
+}
+
+function syncChase(list, teams) {
+  const by = new Map();
+  for (const p of list) {
+    if (p.status !== 'block' && p.status !== 'skew') continue;
+    for (const k of p.kids) {
+      for (const w of k.where) {
+        if (!by.has(w.team)) by.set(w.team, { team: w.team, name: w.teamName, qty: 0, items: [] });
+        const g = by.get(w.team);
+        g.qty += w.qty;
+        g.items.push({ p, k, w });
+      }
+    }
+  }
+  const order = teams.map((x) => x.code);
+  const groups = [...by.values()].sort((a, b) => (order.indexOf(a.team) + 1 || 99) - (order.indexOf(b.team) + 1 || 99));
+  const chips = `<div class="chips" role="group" aria-label="Lọc tổ">
+    <button class="fchip" data-chase-team="" aria-pressed="${!syncState.team}">Tất cả tổ</button>
+    ${groups.map((g) => `<button class="fchip" data-chase-team="${esc(g.team)}" aria-pressed="${syncState.team === g.team}">${esc(g.name.replace(/^Tổ /, ''))} <small>${g.items.length}</small></button>`).join('')}
+  </div>`;
+  const shown = groups.filter((g) => !syncState.team || g.team === syncState.team);
+  if (!shown.length) return `${chips}<div class="card"><p class="muted">Không có gì cần dí – các cụm / SP đang có hàng đều đủ bộ.</p></div>`;
+  return chips + shown.map((g) => {
+    g.items.sort((a, b) => SYNC_RANK[a.p.status] - SYNC_RANK[b.p.status] || (a.p.due || '9999').localeCompare(b.p.due || '9999') || b.w.qty - a.w.qty);
+    return `<div class="card">
+      <h2>${esc(g.name)} <span class="small muted">· ${g.items.length} việc · ${fmtQ(g.qty)} cái</span></h2>
+      <ul class="list">${g.items.map(({ p, k, w }) => `<li><button class="item" data-open="${esc(`${k.ref}-${w.team}`)}">
+        <div class="row gap">${stBadge(p.status)}${lvTag(k.level)}<b class="grow">${esc(k.name)}</b><span class="tl-q">dí ${fmtQ(w.qty)}</span></div>
+        <div class="small">${esc(whereText(w, k.level))}</div>
+        <div class="small muted">→ cho ${esc(LV_NAME[p.level] || '')} <b>${esc(p.name)}</b> (${esc(p.consumer.teamName)}${p.status === 'block' ? ' đang chờ' : `, còn ${fmt(p.ready)} bộ`})</div>
+        <div class="small muted">LSX ${esc(p.moNo)}${p.lsxStt ? ` · dòng ${esc(p.lsxStt)}` : ''} · ${esc(p.product)}${p.due ? ` · hạn ${esc(fmtDate(p.due))}` : ''}</div>
+      </button></li>`).join('')}</ul>
+    </div>`;
+  }).join('');
+}
+
+async function showSync(reload) {
+  show('v-sync');
+  const v = $('#v-sync');
+  if (!syncState.data || reload) {
+    loading(v);
+    try { syncState.data = await api(`/api/sync${syncState.all ? '?all=1' : ''}`); } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
+  }
+  const d = syncState.data;
+  const cur = d[syncState.view];
+  const mos = [...new Set(cur.parents.map((p) => p.moNo))];
+  if (syncState.mo && !mos.includes(syncState.mo)) syncState.mo = '';
+  const list = cur.parents.filter((p) => !syncState.mo || p.moNo === syncState.mo);
+  const n = (s) => list.filter((p) => p.status === s).length;
+  const readySum = list.reduce((s, p) => s + (p.status === 'done' ? 0 : p.ready), 0);
+  const m3 = list.reduce((s, p) => s + (p.status === 'done' ? 0 : p.extraM3), 0);
+  const unit = syncState.view === 'lr' ? 'cụm' : 'SP';
+  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Đồng bộ sản xuất</h1><button class="btn sm" id="sync-reload">Tải lại</button></div>
+    <div class="seg two" role="group" aria-label="Điểm đồng bộ">
+      ${Object.entries(SYNC_VIEW).map(([k, [name, sub]]) => `<button data-sync-view="${k}" aria-pressed="${syncState.view === k}">${name}${d[k].counts.block ? ` <span class="badge bad">${d[k].counts.block}</span>` : ''}<small>${sub}</small></button>`).join('')}
+    </div>
+    <div class="tiles sync-tiles">
+      <div class="tile t-bad"><b>${fmt(n('block'))}</b><span>${unit} nghẽn</span></div>
+      <div class="tile t-warn"><b>${fmt(n('skew'))}</b><span>${unit} lệch bộ</span></div>
+      <div class="tile"><b>${fmt(readySum)}</b><span>bộ ráp được ngay</span></div>
+      <div class="tile"><b>${fmt3(m3)}</b><span>m³ chờ lệch bộ</span></div>
+    </div>
+    <div class="seg two" role="group" aria-label="Cách xem">
+      <button data-sync-mode="mo" aria-pressed="${syncState.mode === 'mo'}">Theo LSX / SP</button>
+      <button data-sync-mode="chase" aria-pressed="${syncState.mode === 'chase'}">Cần dí theo tổ</button>
+    </div>
+    ${mos.length > 1 ? `<div class="chips" role="group" aria-label="Lọc LSX">
+      <button class="fchip" data-sync-mo="" aria-pressed="${!syncState.mo}">Tất cả LSX</button>
+      ${mos.map((mo) => { const b = cur.parents.filter((p) => p.moNo === mo && p.status === 'block').length; return `<button class="fchip" data-sync-mo="${esc(mo)}" aria-pressed="${syncState.mo === mo}">${esc(mo)}${b ? ` <small class="neg">${b} nghẽn</small>` : ''}</button>`; }).join('')}
+    </div>` : ''}
+    ${syncState.mode === 'chase' ? syncChase(list, d.teams || []) : syncByMo(list)}
+    <label class="ack small"><input type="checkbox" id="sync-all" ${syncState.all ? 'checked' : ''}> Hiện cả ${unit} chưa về / đã xong</label>
+    <p class="small muted"><b>Nghẽn</b>: tổ ${syncState.view === 'lr' ? 'Lắp ráp' : 'sau'} đã dùng hết bộ đủ, còn hàng về nhưng thiếu thành phần khác nên không ráp tiếp được. <b>Lệch bộ</b>: vẫn còn bộ để ráp nhưng các thành phần về không đều.
+      Bộ của 1 thành phần = SL đã xong công đoạn cuối ÷ SL cần cho 1 ${unit}; đủ bộ = thành phần ít bộ nhất. “Thiếu … để cân bộ” = phần còn thiếu để bằng thành phần về nhiều nhất (không vượt SL đơn),
+      chia theo nơi hàng đang nằm, gần xong trước. Số liệu theo SL thống kê đã nhập (suy diễn như Trên chuyền) – tổ chưa nhập SL thì app sẽ hiểu là còn thiếu.</p>`;
+  $('#sync-reload', v).addEventListener('click', () => showSync(true));
+  $$('[data-sync-view]', v).forEach((b) => b.addEventListener('click', () => { syncState.view = b.dataset.syncView; syncState.focus = ''; store.set('syncView', syncState.view); showSync(); }));
+  $$('[data-sync-mode]', v).forEach((b) => b.addEventListener('click', () => { syncState.mode = b.dataset.syncMode; store.set('syncMode', syncState.mode); showSync(); }));
+  $$('[data-sync-mo]', v).forEach((b) => b.addEventListener('click', () => { syncState.mo = b.dataset.syncMo; showSync(); }));
+  $$('[data-chase-team]', v).forEach((b) => b.addEventListener('click', () => { syncState.team = b.dataset.chaseTeam; store.set('syncTeam', syncState.team); showSync(); }));
+  $$('[data-sync-cum]', v).forEach((b) => b.addEventListener('click', () => {
+    Object.assign(syncState, { view: 'lr', mode: 'mo', mo: b.dataset.mo, focus: b.dataset.syncCum });
+    showSync();
+    $(`details[data-ref="${CSS.escape(b.dataset.syncCum)}"]`, v)?.scrollIntoView({ block: 'start' });
+  }));
+  $('#sync-all', v).addEventListener('change', (e) => { syncState.all = e.target.checked; showSync(true); });
+  $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
+}
+
 /* ---------------- Thêm ---------------- */
 
 function showMore() {
@@ -359,6 +517,7 @@ function showMore() {
       <p class="small muted">"Theo máy" tự đổi sáng/tối theo cài đặt của điện thoại.</p>
     </div>
     <div class="card menu">
+      <button class="item" data-go-tab="sync">Đồng bộ sản xuất<span class="small muted">Chi tiết → Lắp ráp, cụm → Đóng gói: thiếu gì, dí tổ nào</span></button>
       ${canTransfer() ? '<button class="item" data-go-tab="transfer">Chuyển chi tiết giữa LSX<span class="small muted">Cùng BOM, có nhật ký</span></button>' : ''}
       <button class="item" data-go-tab="log">Nhật ký thống kê<span class="small muted">Dòng thời gian nhập SL, giao nhận</span></button>
       <button class="item" data-go-tab="work">Pallet bị trả lại / việc của tôi</button>

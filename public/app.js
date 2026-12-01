@@ -45,8 +45,8 @@ async function api(path, { method = 'GET', body } = {}) {
 
 /* ---------------- Màn hình ---------------- */
 
-const VIEWS = ['v-loading', 'v-login', 'v-scan', 'v-item', 'v-work', 'v-wip', 'v-report', 'v-log', 'v-more', 'v-transfer'];
-const TAB_OF = { 'v-scan': 'scan', 'v-item': 'scan', 'v-work': 'work', 'v-wip': 'wip', 'v-report': 'report', 'v-log': 'report', 'v-more': 'more', 'v-transfer': 'more' };
+const VIEWS = ['v-loading', 'v-login', 'v-scan', 'v-item', 'v-work', 'v-wip', 'v-report', 'v-log', 'v-more', 'v-transfer', 'v-sync'];
+const TAB_OF = { 'v-scan': 'scan', 'v-item': 'scan', 'v-work': 'work', 'v-wip': 'wip', 'v-report': 'report', 'v-log': 'report', 'v-more': 'more', 'v-transfer': 'more', 'v-sync': 'wip' };
 function show(id) {
   if (id !== 'v-scan' && id !== 'v-item') stopCamera();
   for (const v of VIEWS) $(`#${v}`).hidden = v !== id;
@@ -135,7 +135,7 @@ async function logout() {
 
 /* ---------------- Điều hướng ---------------- */
 
-const TABS = { scan: () => showScan(), work: () => showWork(), wip: () => showWip(), report: () => showReport(), log: () => showLog(), more: () => showMore(), transfer: () => showTransfer() };
+const TABS = { scan: () => showScan(), work: () => showWork(), wip: () => showWip(), report: () => showReport(), log: () => showLog(), more: () => showMore(), transfer: () => showTransfer(), sync: () => showSync() };
 
 function route() {
   const q = new URLSearchParams(location.search);

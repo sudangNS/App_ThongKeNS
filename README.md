@@ -81,6 +81,13 @@ Tab dưới đáy: **Quét · Việc · Trên chuyền · Sản lượng · Thê
 - **Nhật ký thống kê** (nút *Nhật ký* ở tab Sản lượng, hoặc tab Thêm): dòng thời gian trong 1 ngày theo giờ bấm lưu, mới nhất trước, nhóm theo giờ –
   nhập SL, ghi bù công đoạn bỏ qua, huỷ dòng, chuyển LSX, giao / nhận / trả lại pallet. Lọc theo tổ và loại; dòng nhập lùi ngày có nhãn “ngày làm”;
   nhãn “tính SL” cho công đoạn được cộng vào sản lượng tổ. Chạm 1 dòng để mở chi tiết.
+- **Đồng bộ sản xuất** (tab Thêm → *Đồng bộ sản xuất*, hoặc nút *Đồng bộ* ở tab Trên chuyền; `GET /api/sync`): xem tổ sau đã đủ bộ để làm chưa.
+  2 điểm đồng bộ: **Cho Lắp ráp** = cụm ← chi tiết (xong Tinh chế / Cán dầu); **Cho Đóng gói** = SP ← cụm (xong Lắp ráp + Nhúng dầu) và CT rời.
+  Bộ của 1 thành phần = SL đã xong công đoạn cuối (suy diễn như Trên chuyền) ÷ SL cần cho 1 cha; *đủ bộ* = thành phần ít bộ nhất;
+  *ráp được ngay* = đủ bộ − số cha đã làm bước đầu. Trạng thái: **Nghẽn** (hết bộ để ráp nhưng các thành phần về không đều – tổ sau đang chờ),
+  **Lệch bộ** (còn bộ nhưng về không đều), **Đủ bộ**; mặc định ẩn cụm/SP chưa có hàng về và đã xong. Thành phần thiếu = phần còn thiếu để bằng
+  thành phần về nhiều nhất (không vượt SL đơn), chia theo nơi đang nằm (tổ · công đoạn, gần xong trước; còn lại = chưa vào chuyền / chưa ráp).
+  2 cách xem: **Theo LSX / SP** (nhóm LSX → dòng SP, sắp theo hạn giao, lọc LSX) và **Cần dí theo tổ** (mỗi tổ: chi tiết/cụm phải đẩy, bao nhiêu, cho cụm/SP nào).
 - **Chuyển LSX** (thống kê/quản lý): chỉ chi tiết, chỉ giữa 2 LSX cùng `bom_line_id`, SL ≤ số đã ghi ở mọi công đoạn chuyển.
   Ghi tab Transfer + cặp dòng Pallet Log −SL / +SL (`note = "CHUYỂN <id> …"`), không tính vào sản lượng ngày, không huỷ được – hoàn tác bằng chuyển ngược lại.
 ## Triển khai (làm theo đúng thứ tự)

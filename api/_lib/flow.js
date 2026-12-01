@@ -54,6 +54,7 @@ export function model(t) {
         ref, name: r.part_name, level: levelOf(r), kind: r.part_kind,
         moId: r.mo_id, moNo: mo.get(r.mo_id)?.mo_no || r.mo_id, detailId: r.detail_id,
         product: d.product_name || '', lsxStt: d.lsx_stt || '',
+        due: parseDay(d.due_date) || parseDay(mo.get(r.mo_id)?.due_date) || '',
         bomLine: r.bom_line_id, cumRef: r.cum_ref, spRef: r.sp_ref,
         qtyPer: num(r.qty_per_unit), required: num(r.qty_required),
         m3Line: num(b.m3_finish), m3RoughLine: num(b.m3_rough), bomQty: num(b.qty_per_unit),

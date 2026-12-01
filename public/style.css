@@ -458,3 +458,35 @@ dialog.sheet-dlg {
 .rep-parts li { padding: 5px 0; border-top: 1px dashed var(--line); align-items: center; }
 .rep-parts li:first-child { border-top: 0; }
 .right-text { text-align: right; white-space: nowrap; }
+
+/* Đồng bộ sản xuất */
+.seg.two { grid-template-columns: 1fr 1fr; }
+.seg.two button { padding: 6px 4px; line-height: 1.25; }
+.seg.two button small { display: block; font-weight: 400; font-size: 12px; opacity: .85; }
+.seg.two button .badge { margin-left: 4px; }
+.sync-tiles { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 420px) { .sync-tiles { grid-template-columns: repeat(2, 1fr); } }
+.tile.t-bad b { color: var(--bad); }
+.tile.t-warn b { color: var(--warn); }
+.neg { color: var(--bad); }
+.sync-mo { margin-bottom: 14px; }
+.sync-mo-h { padding: 4px 2px 8px; font-size: 16px; }
+.sync-line { padding-top: 10px; }
+details.sp { border: 1px solid var(--line); border-radius: 10px; margin-top: 10px; padding: 0 10px 10px; }
+details.sp > summary { font-weight: 400; padding: 10px 0 4px; align-items: flex-start; }
+details.sp[open] > summary { background: none; color: inherit; margin: 0; padding: 10px 0 4px; }
+details.sp.st-block { border-color: var(--bad); box-shadow: inset 4px 0 0 var(--bad); }
+details.sp.st-skew { border-color: var(--warn); box-shadow: inset 4px 0 0 var(--warn); }
+.sp-ready { white-space: nowrap; }
+.sp-ready b { font-size: 20px; }
+.sp-ready small { color: var(--muted); }
+.st-block .sp-ready b { color: var(--bad); }
+.sk-list { margin: 6px 0 8px; }
+.sk.neck { background: var(--bad-soft); margin: 0 -10px; padding: 10px; border-radius: 8px; }
+.sk-sets { white-space: nowrap; font-size: 14px; }
+.bar.neck > i { background: var(--bad); }
+.sk-short { margin-top: 3px; color: var(--bad); }
+.sk-short b { color: var(--bad); }
+.wchip { display: inline-block; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; margin: 2px 2px 0 0; }
+.wchip.start { border-style: dashed; color: var(--muted); }
+.sk .btn { margin-top: 6px; }

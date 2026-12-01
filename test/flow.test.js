@@ -26,7 +26,7 @@ before(async () => {
   installFakeFetch();
   setupEnv();
   h = {};
-  for (const n of ['auth', 'scan', 'output', 'pallet', 'handover', 'wip', 'report', 'transfer', 'log']) h[n] = (await import(`../api/${n}.js`)).default;
+  for (const n of ['auth', 'scan', 'output', 'pallet', 'handover', 'wip', 'report', 'transfer', 'log', 'sync']) h[n] = (await import(`../api/${n}.js`)).default;
 });
 
 async function call(name, { method = 'GET', url = '/', body, cookie } = {}) {
@@ -264,4 +264,17 @@ test('nhật ký thống kê: dòng thời gian trong ngày, mới nhất trư�
   const sc = await call('log', { url: '/api/log?team=SC', cookie: admin });
   assert.ok(sc.json.events.every((e) => e.team === 'SC' || e.toTeam === 'SC'));
   assert.equal((await call('log', { url: '/api/log?date=xx', cookie: admin })).status, 400);
+});
+
+test('đồng bộ sản xuất: cần đăng nhập; trả về cụm cho Lắp ráp và SP cho Đóng gói', async () => {
+  assert.equal((await call('sync', { url: '/api/sync' })).status, 401);
+  const r = await call('sync', { url: '/api/sync?all=1', cookie: await as('lead.lr@ns.vn') });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const cum = r.json.lr.parents.find((p) => p.ref === `${P}-W001`);
+  assert.ok(cum, 'có cụm hông');
+  assert.equal(cum.consumer.team, 'LR');
+  assert.deepEqual(cum.kids.map((k) => k.ref), [W2]);
+  assert.ok(r.json.dg.parents.some((p) => p.ref === `${P}-SP`));
+  const def = await call('sync', { url: '/api/sync', cookie: await as('lead.lr@ns.vn') });
+  assert.ok(def.json.lr.parents.every((p) => p.status !== 'idle' && p.status !== 'done'));
 });
