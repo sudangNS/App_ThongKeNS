@@ -1,6 +1,7 @@
 // Đọc các tab Sheet thành mảng object, có cache trong bộ nhớ function.
-import { batchGet, append } from './google.js';
+import { batchGet, append, addHeaderColumns, sheetTitles } from './google.js';
 import { HttpError, norm, isTrue } from './util.js';
+import { FCOL } from './factory.js';
 
 // ttl (giây): dữ liệu danh mục đổi ít → cache lâu; Pallet/Log đổi liên tục → cache ngắn.
 export const TABLES = {
@@ -16,6 +17,7 @@ export const TABLES = {
   pallet_log: { sheet: 'Pallet Log', ttl: 10 },
   scan:       { sheet: 'Scan', ttl: 3600 }, // chỉ cần header để ghi
   transfer:   { sheet: 'Transfer', ttl: 10 }, // nhật ký chuyển chi tiết giữa LSX
+  log_hist:   { sheet: 'Pallet Log History', ttl: 30 }, // lịch sử sửa / xoá dòng Pallet Log (app tự tạo tab)
 };
 
 const cache = new Map();    // name -> { table, at }
@@ -46,7 +48,12 @@ export async function load(names, fresh = []) {
     if (!inflight.has(key)) {
       inflight.set(key, (async () => {
         const values = await batchGet(need.map((n) => TABLES[n].sheet));
-        need.forEach((n, i) => cache.set(n, { table: toTable(values[i]), at: Date.now() }));
+        need.forEach((n, i) => {
+          const table = toTable(values[i]);
+          // Pallet Log: rows = chỉ dòng HỢP LỆ (được tính sản lượng); all = mọi dòng (kể cả chờ xác nhận / đã xoá)
+          if (n === 'pallet_log') { table.all = table.rows; table.rows = table.all.filter(isCounted); }
+          cache.set(n, { table, at: Date.now() });
+        });
       })().finally(() => inflight.delete(key)));
     }
     await inflight.get(key);
@@ -55,6 +62,45 @@ export async function load(names, fresh = []) {
 }
 
 export function invalidate(...names) { names.forEach((n) => cache.delete(n)); }
+
+/* ---------------- Trạng thái dòng Pallet Log (xác nhận / duyệt) ----------------
+ * Thống kê nhập → "Chờ xác nhận" (chưa tính) → tổ trưởng xác nhận → "Đã xác nhận" (tính sản lượng)
+ * → kỹ thuật / quản đốc duyệt → "Đã duyệt". Xoá = "Đã xoá" (không xoá dòng, giữ lịch sử).
+ * Dòng cũ trước khi có cột status (để trống) = hợp lệ như trước. */
+export const LOG_ST = { PENDING: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận', APPROVED: 'Đã duyệt', DELETED: 'Đã xoá' };
+export const LOG_COLUMNS = [FCOL, 'status', 'confirmed_by', 'confirmed_at', 'approved_by', 'approved_at', 'updated_by', 'updated_at', 'edit_note', 'review_note'];
+/** Tab "Pallet Log History": 1 dòng mỗi lần sửa / xoá 1 dòng Pallet Log (giữ giá trị cũ → mới, lý do, người sửa). */
+export const HIST_COLUMNS = ['hist_id', 'log_id', 'action', 'status_before', 'changes', 'reason', 'by', 'at'];
+/** legacy | pending | confirmed | approved | deleted. Giá trị lạ → pending (không tính cho tới khi có người xác nhận). */
+export function logState(l) {
+  const s = norm(l?.status);
+  if (!s) return 'legacy';
+  if (s === 'da xac nhan') return 'confirmed';
+  if (s === 'da duyet') return 'approved';
+  if (s === 'da xoa') return 'deleted';
+  return 'pending';
+}
+export const isCounted = (l) => ['legacy', 'confirmed', 'approved'].includes(logState(l));
+
+const ensured = new Set();
+/** Bảo đảm tab có đủ cột (thêm vào cuối dòng tiêu đề nếu thiếu; tạo tab nếu chưa có). Trả true nếu vừa thay đổi. */
+export async function ensureColumns(name, cols) {
+  if (ensured.has(name)) return false;
+  if (!(await sheetTitles()).includes(TABLES[name].sheet)) {
+    await addHeaderColumns(TABLES[name].sheet, 0, cols);
+    invalidate(name);
+    ensured.add(name);
+    return true;
+  }
+  const tb = (await load([name], [name]))[name];
+  const missing = cols.filter((c) => !tb.header.includes(c));
+  if (missing.length) {
+    await addHeaderColumns(TABLES[name].sheet, tb.header.length, missing);
+    invalidate(name);
+  }
+  ensured.add(name);
+  return missing.length > 0;
+}
 
 /** Ghi các object theo đúng thứ tự cột header hiện có của tab (cột không có trong header bị bỏ qua). */
 export async function appendObjects(name, header, objs) {
@@ -113,6 +159,11 @@ export function teamList(t) {
 }
 
 const ADMIN_ROLES = ['admin', 'quan tri', 'ky thuat', 'quan doc', 'quan ly', 'giam doc'];
+// Sửa / xoá dòng SL đã được tổ trưởng xác nhận: chỉ kỹ thuật (và quản trị hệ thống)
+const TECH_ROLES = ['admin', 'quan tri', 'ky thuat'];
+// Duyệt tổng hợp SL đã xác nhận: kỹ thuật hoặc quản đốc (người này bận thì người kia duyệt)
+const APPROVE_ROLES = ['admin', 'quan tri', 'ky thuat', 'quan doc'];
+const roleIn = (rn, list) => list.some((a) => rn === a || rn.startsWith(`${a} `));
 const VIEW_ROLES = ['xem', 'chi xem', 'viewer'];
 const splitEmails = (s) => String(s || '').toLowerCase().split(/[\s,;]+/).filter(Boolean);
 
@@ -125,7 +176,7 @@ export function accessOf(email, t) {
   const u = t.users.rows.find((r) => String(r.email).trim().toLowerCase() === email);
   if (!u || !isTrue(u.active)) return null;
   const rn = norm(u.role);
-  const admin = ADMIN_ROLES.some((a) => rn === a || rn.startsWith(`${a} `));
+  const admin = roleIn(rn, ADMIN_ROLES);
   const viewOnly = VIEW_ROLES.includes(rn);
   const all = teamList(t).map((x) => x.code);
   // Thống kê (nhập sản lượng): To.thong_ke_emails + cột tuỳ chọn Users.teams (VD "SC, TC" hoặc "T-SC")
@@ -146,6 +197,8 @@ export function accessOf(email, t) {
     role: u.role || '',
     admin,
     viewOnly,
+    tech: !viewOnly && roleIn(rn, TECH_ROLES),
+    approver: !viewOnly && roleIn(rn, APPROVE_ROLES),
     statTeams: [...statTeams],
     leadTeams: [...leadTeams],
     teams: [...new Set([...statTeams, ...leadTeams])],
@@ -156,5 +209,11 @@ export function accessOf(email, t) {
 export const canWrite = (acc, team) => !!acc && !acc.viewOnly && (acc.admin || acc.statTeams.includes(team));
 /** Giao / nhận pallet: tổ trưởng của tổ (hoặc quản lý). */
 export const canLead = (acc, team) => !!acc && !acc.viewOnly && (acc.admin || acc.leadTeams.includes(team));
+/** Sửa / xoá 1 dòng Pallet Log: chờ xác nhận → thống kê của tổ; đã xác nhận trở đi → chỉ kỹ thuật. */
+export function canEditLog(acc, team, state) {
+  if (!acc || acc.viewOnly || state === 'deleted') return false;
+  if (state === 'pending') return canWrite(acc, team);
+  return !!acc.tech;
+}
 /** Chuyển chi tiết giữa LSX: thống kê (bất kỳ tổ) hoặc quản lý. */
 export const canTransfer = (acc) => !!acc && !acc.viewOnly && (acc.admin || acc.statTeams.length > 0);

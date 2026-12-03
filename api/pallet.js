@@ -4,7 +4,7 @@
 import { handler, send, readBody, HttpError, vnNow, colLetter } from './_lib/util.js';
 import { load, invalidate } from './_lib/data.js';
 import { updateCells } from './_lib/google.js';
-import { requireUser } from './_lib/session.js';
+import { requireUser, loadScoped } from './_lib/session.js';
 import { buildContext, SCAN_TABLES } from './_lib/domain.js';
 
 export default handler({
@@ -27,6 +27,7 @@ export default handler({
     if (body.action === 'close') {
       if (p.closed) throw new HttpError(400, `Pallet đã ở trạng thái "${p.status}"`);
       if (p.dest) throw new HttpError(400, `Pallet còn phải giao cho ${p.dest.teamName} – tổ trưởng bấm "Giao"`);
+      if (p.pending) throw new HttpError(400, `Pallet còn ${p.pending} dòng SL chờ tổ trưởng xác nhận`);
       data = [cell('status', 'Đã xong'), cell('closed_at', vnNow().stamp), cell('closed_by', acc.email)];
     } else if (body.action === 'reopen') {
       if (!acc.admin) throw new HttpError(403, 'Chỉ quản lý được mở lại pallet');
@@ -36,7 +37,7 @@ export default handler({
 
     await updateCells('Pallet', data.filter(Boolean));
     invalidate('pallet');
-    const t2 = await load([...SCAN_TABLES, 'users', 'to', 'works'], ['pallet']);
+    const t2 = await loadScoped(acc, SCAN_TABLES, ['pallet']);
     send(res, 200, { ok: true, context: buildContext(t2, acc, body.code) });
   },
 });

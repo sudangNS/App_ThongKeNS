@@ -71,15 +71,28 @@ globalThis.fetch = async (url, init = {}) => {
     return ok({});
   }
   if (u.pathname.endsWith('/values:batchUpdate')) {
-    for (const d of JSON.parse(init.body).data) {
-      const m = /^'(.*)'!([A-Z]+)(\d+)$/.exec(d.range);
-      const col = m[2].charCodeAt(0) - 65;
+    for (const d of JSON.parse(init.body).data) { // 1 ô "A1" hoặc vùng "L2:L40"
+      const m = /^'(.*)'!([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(d.range);
+      const col0 = [...m[2]].reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0) - 1;
       const rows = SHEETS[m[1]];
-      const row = rows[Number(m[3]) - 1];
-      while (row.length <= col) row.push('');
-      row[col] = cellValue(d.values[0][0]);
+      d.values.forEach((vals, i) => {
+        const r = Number(m[3]) - 1 + i;
+        while (rows.length <= r) rows.push([]); // Sheet thật cho ghi vào dòng trống phía dưới
+        const row = rows[r];
+        vals.forEach((v, j) => {
+          while (row.length <= col0 + j) row.push('');
+          row[col0 + j] = cellValue(v);
+        });
+      });
     }
     return ok({});
+  }
+  if (u.pathname.endsWith(':batchUpdate')) { // appendDimension: lưới giả không giới hạn cột; addSheet: tạo tab rỗng
+    for (const r of JSON.parse(init.body).requests || []) if (r.addSheet) SHEETS[r.addSheet.properties.title] = [[]];
+    return ok({});
+  }
+  if (/\/spreadsheets\/[^/:]+$/.test(u.pathname) && (init.method || 'GET') === 'GET') {
+    return ok({ sheets: Object.keys(SHEETS).map((title, i) => ({ properties: { sheetId: i, title, gridProperties: { columnCount: 26 } } })) });
   }
   throw new Error(`fetch không mong đợi: ${url}`);
 };

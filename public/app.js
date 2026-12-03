@@ -26,29 +26,121 @@ function setTheme(t) { store.set('theme', t); applyTheme(t); }
 darkMq.addEventListener?.('change', () => applyTheme());
 applyTheme();
 
-const state = { user: null, clientId: '', ctx: null, scanner: null, busy: false, pallet: null };
+const state = { user: null, clientId: '', ctx: null, scanner: null, busy: false, pallet: null, factory: store.get('factory', ''), maint: null, maintLogin: false, booted: false };
 
 /* ---------------- API ---------------- */
 
 async function api(path, { method = 'GET', body } = {}) {
+  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  if (state.factory) headers['X-Factory'] = state.factory; // nhà máy đang chọn (NS1 / NS2) – server kiểm lại quyền
   const r = await fetch(path, {
     method,
     credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = await r.json().catch(() => ({ error: `Lỗi kết nối (HTTP ${r.status})` }));
+  if (j.maintenance) applyMaint(j.maintenance, { blocked: r.status === 503, unsaved: r.status === 503 && method !== 'GET' });
   if (r.status === 401 && path !== '/api/auth') { state.user = null; showLogin('Phiên đăng nhập đã hết, hãy đăng nhập lại'); }
   if (!r.ok && r.status !== 409) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status, data: j });
   return { status: r.status, ...j };
 }
 
+/* ---------------- Bảo trì ----------------
+ * Máy chủ trả 503 + { maintenance } cho mọi request (trừ kỹ thuật) → phủ trang bảo trì lên app.
+ * Trang bảo trì hỏi lại mỗi 30 giây; mở lại thì gỡ trang phủ, màn hình đang dở (form nhập) vẫn còn nguyên. */
+
+const fmtTime = (iso) => {
+  const d = new Date(iso);
+  if (Number.isNaN(+d)) return '';
+  return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+function untilText(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return { when: 'chưa xác định', left: '', over: false };
+  const min = Math.round((t - Date.now()) / 60_000);
+  if (min <= 0) return { when: fmtTime(iso), left: '', over: true };
+  const left = min < 60 ? `${min} phút` : `${Math.floor(min / 60)} giờ${min % 60 ? ` ${min % 60} phút` : ''}`;
+  return { when: fmtTime(iso), left, over: false };
+}
+let maintTimer = null;
+let maintUnsaved = false;
+function applyMaint(m, { blocked = false, unsaved = false } = {}) {
+  const was = state.maint?.on;
+  state.maint = m;
+  if (unsaved) maintUnsaved = true;
+  const tech = !!state.user?.tech;
+  // Thanh nhắc cho kỹ thuật (vẫn dùng app bình thường khi bảo trì)
+  const bar = $('#maint-bar');
+  bar.hidden = !(m.on && tech);
+  if (m.on && tech) {
+    const u = untilText(m.until);
+    bar.innerHTML = `<b>Đang bảo trì</b> · dự kiến xong ${esc(u.when)}${u.over ? ' <b>(đã quá giờ)</b>' : ''} · người dùng khác đang bị chặn <button class="btn sm" type="button" data-maint-manage>Quản lý</button>`;
+    $('[data-maint-manage]', bar).addEventListener('click', () => goTab('more'));
+  }
+  const showPage = m.on && !tech && !state.maintLogin;
+  if (showPage || (blocked && !tech)) renderMaint();
+  else hideMaint(was && !m.on);
+}
+function renderMaint() {
+  const m = state.maint || {};
+  const u = untilText(m.until);
+  const box = $('#maint');
+  stopCamera();
+  box.innerHTML = `<div class="maint-card">
+    <div class="maint-ico" aria-hidden="true">🔧</div>
+    <h1 id="maint-h">Hệ thống đang bảo trì</h1>
+    <p class="muted">Tạm thời chưa dùng được app Thống kê NS. Vui lòng quay lại sau.</p>
+    <div class="maint-when">
+      <span class="small muted">Dự kiến hoạt động lại</span>
+      <b>${esc(u.when)}</b>
+      ${u.left ? `<span class="small">còn khoảng ${esc(u.left)}</span>` : ''}
+      ${u.over ? '<span class="small warn-text">Đã quá giờ dự kiến – kỹ thuật đang hoàn tất, vui lòng chờ thêm ít phút.</span>' : ''}
+    </div>
+    ${m.note ? `<p class="maint-note">${esc(m.note)}</p>` : ''}
+    ${maintUnsaved ? '<p class="maint-warn"><b>Thao tác vừa rồi CHƯA được lưu.</b> Giữ nguyên màn hình này – khi hết bảo trì, kiểm tra lại và bấm lưu lần nữa.</p>' : ''}
+    <p class="small muted">Trang tự kiểm tra mỗi 30 giây và tự mở lại khi xong.</p>
+    <div class="row gap center-row">
+      <button class="btn" type="button" id="maint-check">Kiểm tra ngay</button>
+      ${state.user ? '' : '<button class="btn sm" type="button" id="maint-login">Kỹ thuật đăng nhập</button>'}
+    </div>
+  </div>`;
+  box.hidden = false;
+  document.body.classList.add('maint-on');
+  $('#maint-check').addEventListener('click', () => checkMaint(true));
+  $('#maint-login')?.addEventListener('click', () => { state.maintLogin = true; hideMaint(false); showLogin('Đang bảo trì – chỉ tài khoản kỹ thuật vào được.'); });
+  clearInterval(maintTimer);
+  maintTimer = setInterval(() => checkMaint(false), 30_000);
+}
+function hideMaint(reopened) {
+  const box = $('#maint');
+  const wasShown = !box.hidden;
+  box.hidden = true;
+  document.body.classList.remove('maint-on');
+  clearInterval(maintTimer);
+  maintTimer = null;
+  if (wasShown && reopened) {
+    toast(maintUnsaved ? 'Hệ thống đã hoạt động lại – kiểm tra và bấm lưu lại thao tác dở' : 'Hệ thống đã hoạt động lại');
+    maintUnsaved = false;
+    if (!state.booted && state.user) route(); // bị chặn ngay từ lúc mở app → giờ mới vào màn hình chính
+  }
+}
+async function checkMaint(manual) {
+  try {
+    const r = await api('/api/maintenance');
+    if (manual && r.maintenance.on) toast('Vẫn đang bảo trì');
+  } catch { if (manual) toast('Chưa kết nối được máy chủ', true); }
+}
+// Người đang mở app (kể cả không bấm gì) cũng thấy trang bảo trì trong ≤ 1 phút
+setInterval(() => { if (state.user && document.visibilityState === 'visible' && $('#maint').hidden) checkMaint(false); }, 60_000);
+
 /* ---------------- Màn hình ---------------- */
 
-const VIEWS = ['v-loading', 'v-login', 'v-scan', 'v-item', 'v-work', 'v-wip', 'v-report', 'v-log', 'v-more', 'v-transfer', 'v-sync'];
-const TAB_OF = { 'v-scan': 'scan', 'v-item': 'scan', 'v-work': 'work', 'v-wip': 'wip', 'v-report': 'report', 'v-log': 'report', 'v-more': 'more', 'v-transfer': 'more', 'v-sync': 'wip' };
+const VIEWS = ['v-loading', 'v-login', 'v-scan', 'v-item', 'v-work', 'v-wip', 'v-report', 'v-log', 'v-more', 'v-transfer', 'v-sync', 'v-approve'];
+const TAB_OF = { 'v-scan': 'scan', 'v-item': 'scan', 'v-work': 'work', 'v-wip': 'wip', 'v-report': 'report', 'v-log': 'report', 'v-more': 'more', 'v-transfer': 'more', 'v-sync': 'wip', 'v-approve': 'work' };
 function show(id) {
   if (id !== 'v-scan' && id !== 'v-item') stopCamera();
+  if (id !== 'v-loading' && id !== 'v-login') state.booted = true;
   for (const v of VIEWS) $(`#${v}`).hidden = v !== id;
   $$('#tabbar [data-tab]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.tab === TAB_OF[id])));
   window.scrollTo(0, 0);
@@ -109,18 +201,29 @@ async function onCredential(resp) {
   $('#login-msg').textContent = '';
   try {
     const r = await api('/api/auth', { method: 'POST', body: { credential: resp.credential } });
+    state.maintLogin = false;
     setUser(r.user);
+    if (r.maintenance) applyMaint(r.maintenance); // người không phải kỹ thuật → lại hiện trang bảo trì
     route();
   } catch (e) { $('#login-msg').textContent = e.message; }
 }
 
 const isLead = () => !!state.user?.leadTeams?.length;
+const isApprover = () => !!state.user?.approver;
 const canTransfer = () => !!state.user && !state.user.viewOnly && (state.user.admin || state.user.statTeams?.length > 0);
 
 function setUser(u) {
   state.user = u;
+  if (u?.factory) { state.factory = u.factory; store.set('factory', u.factory); }
+  const fb = $('#btn-factory');
+  fb.hidden = !u;
+  if (u) {
+    fb.textContent = u.factory || '';
+    fb.disabled = !(u.factories?.length > 1);
+    fb.title = u.factories?.length > 1 ? `Đang xem ${u.factory} – bấm để đổi nhà máy` : `Nhà máy ${u.factory}`;
+  }
   $('#tabbar').hidden = !u;
-  $('#btn-bell').hidden = !u || !isLead();
+  $('#btn-bell').hidden = !u || !(isLead() || isApprover());
   document.body.classList.toggle('has-tabs', !!u);
   if (u) refreshBadge();
 }
@@ -135,7 +238,7 @@ async function logout() {
 
 /* ---------------- Điều hướng ---------------- */
 
-const TABS = { scan: () => showScan(), work: () => showWork(), wip: () => showWip(), report: () => showReport(), log: () => showLog(), more: () => showMore(), transfer: () => showTransfer(), sync: () => showSync() };
+const TABS = { scan: () => showScan(), work: () => showWork(), wip: () => showWip(), report: () => showReport(), log: () => showLog(), more: () => showMore(), transfer: () => showTransfer(), sync: () => showSync(), approve: () => showApprove() };
 
 function route() {
   const q = new URLSearchParams(location.search);
@@ -157,18 +260,34 @@ document.addEventListener('click', (e) => {
 });
 $$('#tabbar [data-tab]').forEach((b) => b.addEventListener('click', () => goTab(b.dataset.tab)));
 $('#btn-bell').addEventListener('click', () => goTab('work'));
+// Đổi nhà máy: dữ liệu, tổ và quyền theo danh sách phân quyền của nhà máy đó
+$('#btn-factory').addEventListener('click', async () => {
+  const fs = state.user?.factories || [];
+  if (fs.length < 2) return;
+  const ok = await ask('Chọn nhà máy', `<div class="seg" role="group">${fs.map((f) => `<label class="pick${f === state.factory ? ' on' : ''}" style="flex:1"><input type="radio" name="fac" value="${esc(f)}" ${f === state.factory ? 'checked' : ''}> <b>${esc(f)}</b></label>`).join('')}</div>
+    <p class="small muted">Dữ liệu LSX, pallet, sản lượng và quyền theo tổ hiển thị theo nhà máy đã chọn.</p>`, 'Chọn');
+  const f = $('input[name="fac"]:checked')?.value;
+  if (!ok || !f || f === state.factory) return;
+  state.factory = f;
+  store.set('factory', f);
+  location.href = '/'; // tải lại sạch: tránh lẫn dữ liệu đang hiện của nhà máy cũ
+});
 
-/* ---------------- Chuông: số pallet chờ tôi nhận ---------------- */
+/* ---------------- Chuông: pallet chờ tôi nhận + dòng SL chờ tôi xác nhận / duyệt ---------------- */
 
+const badge = { inbox: 0, confirm: 0, approve: 0 };
 function setBadge(n) {
+  if (typeof n === 'number') badge.inbox = n; else Object.assign(badge, n || {});
+  const total = badge.inbox + badge.confirm + badge.approve;
   for (const el of [$('#bell-n'), $('#tab-work-n')]) {
-    el.hidden = !n;
-    el.textContent = n > 99 ? '99+' : String(n || '');
+    el.hidden = !total;
+    el.textContent = total > 99 ? '99+' : String(total || '');
   }
+  $('#btn-bell').title = `Chờ nhận ${badge.inbox} pallet · chờ xác nhận ${badge.confirm} dòng · chờ duyệt ${badge.approve} dòng`;
 }
 async function refreshBadge() {
-  if (!state.user || !isLead()) return setBadge(0);
-  try { setBadge((await api('/api/handover?count=1')).inbox); } catch { /* bỏ qua */ }
+  if (!state.user || !(isLead() || isApprover())) return setBadge({ inbox: 0, confirm: 0, approve: 0 });
+  try { setBadge(await api('/api/handover?count=1')); } catch { /* bỏ qua */ }
 }
 setInterval(() => { if (document.visibilityState === 'visible') refreshBadge(); }, 60_000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshBadge(); });
@@ -445,15 +564,16 @@ const statusBadge = (status, st) => {
 function palletRow(ctx, p) {
   const stage = new Map(ctx.teamSteps.map((s) => [s.id, s.stage]));
   return `<li>
-    <div class="row gap"><b class="grow">Pallet ${esc(p.no)}</b>${statusBadge(p.status, p.state)}</div>
+    <div class="row gap"><b class="grow">Pallet ${esc(p.no)}</b>${p.pending ? `<span class="badge warn" title="Dòng SL chưa được tổ trưởng xác nhận">${p.pending} chờ XN</span>` : ''}${statusBadge(p.status, p.state)}</div>
     <div class="small">${Object.entries(p.perStep).map(([id, q]) => `${esc(stage.get(id) || id)}: <b>${fmt(q)}</b>`).join(' · ') || '<span class="muted">Chưa ghi sản lượng</span>'}</div>
+    ${p.pending && p.state === 'open' ? `<div class="small" style="color:var(--warn)">Còn ${p.pending} dòng chờ tổ trưởng xác nhận${p.dest ? ' – xác nhận xong mới giao được' : ''}</div>` : ''}
     ${p.qtyIn ? `<div class="small muted">Nhận từ tổ trước: ${fmt(p.qtyIn)}</div>` : ''}
     ${p.dest && p.state !== 'open' ? `<div class="small muted">Giao ${fmt(p.qtyOut)} → ${esc(p.dest.teamName)}${p.delivered_at ? ` · ${esc(p.delivered_at)}` : ''}</div>` : ''}
     ${p.returned ? `<div class="notice small" style="margin-top:6px">${esc(p.note)}</div>` : ''}
     ${p.lot_go || p.lot_dau ? `<div class="small muted">${p.lot_go ? `Lô gỗ ${esc(p.lot_go)} ` : ''}${p.lot_dau ? `· Lô dầu ${esc(p.lot_dau)}` : ''}</div>` : ''}
     <div class="row gap wrap" style="margin-top:6px">
       ${p.canDeliver ? `<button class="btn sm primary" data-deliver="${esc(p.id)}" data-q="${p.qtyOut}" data-to="${esc(p.dest.teamName)}">Giao ${fmt(p.qtyOut)} cho ${esc(p.dest.teamName)}</button>` : ''}
-      ${ctx.canLead && p.state === 'open' && p.dest && !p.qtyOut ? `<span class="small muted">Chưa có SL ở “${esc(p.exitStage)}” để giao</span>` : ''}
+      ${ctx.canLead && p.state === 'open' && p.dest && !p.qtyOut && !p.pending ? `<span class="small muted">Chưa có SL ở “${esc(p.exitStage)}” để giao</span>` : ''}
       ${p.canFinish ? `<button class="btn sm" data-close="${esc(p.id)}">Hoàn thành pallet</button>` : ''}
       ${p.closed && state.user?.admin ? `<button class="btn sm" data-reopen="${esc(p.id)}">Mở lại</button>` : ''}
     </div>
@@ -481,15 +601,34 @@ function incomingCard(ctx) {
     <ul class="list">${ctx.incoming.map((f) => palletItem(f, { receive: f.canReceive })).join('')}</ul></div>`;
 }
 
+/* Trạng thái dòng SL: chờ tổ trưởng xác nhận → đã xác nhận (tính SL) → KT/QĐ duyệt. */
+const LOG_BADGE = {
+  pending: ['Chờ xác nhận', 'warn'], confirmed: ['Đã xác nhận', 'info'], approved: ['Đã duyệt', 'ok'], deleted: ['Đã xoá', 'off'],
+};
+const logBadge = (st) => (LOG_BADGE[st] ? `<span class="badge ${LOG_BADGE[st][1]}">${LOG_BADGE[st][0]}</span>` : '');
+
 function logCard(ctx) {
   if (!ctx.team) return '';
   if (!ctx.logs.length) return '<details class="card"><summary><span class="grow">Nhật ký</span><span class="badge off">0</span></summary><p class="muted small">Chưa có ghi nhận nào.</p></details>';
-  return `<details class="card"><summary><span class="grow">Nhật ký gần đây</span><span class="badge">${ctx.logs.length}</span></summary><ul class="list">
-    ${ctx.logs.map((l) => `<li class="log${l.cancelled ? ' cancelled' : ''}${l.reversal ? ' reversal' : ''}">
-      <div class="what"><b>${esc(l.stage)}</b> · Pallet ${esc(l.pallet_no || '–')}</div>
+  const pend = ctx.logs.filter((l) => l.canConfirm);
+  return `<details class="card${ctx.pendingCount ? ' attn' : ''}" ${ctx.pendingCount ? 'open' : ''}>
+    <summary><span class="grow">Nhật ký nhập SL${ctx.pendingCount ? ` · <b>${ctx.pendingCount} chờ xác nhận</b>` : ''}</span><span class="badge">${ctx.logs.length}</span></summary>
+    ${pend.length > 1 ? `<button class="btn sm primary" data-confirm-all style="width:100%;margin:6px 0">Xác nhận tất cả ${pend.length} dòng chờ</button>` : ''}
+    <ul class="list">
+    ${ctx.logs.map((l) => `<li class="log${l.cancelled || l.state === 'deleted' ? ' cancelled' : ''}${l.reversal ? ' reversal' : ''} st-${esc(l.state)}">
+      <div class="what"><b>${esc(l.stage)}</b> · Pallet ${esc(l.pallet_no || '–')} ${l.reversal || l.transfer ? '' : logBadge(l.state)}</div>
       <div class="q">${fmt(l.qty)}${l.ng ? ` <span class="small" style="color:var(--bad)">NG ${fmt(l.ng)}</span>` : ''}</div>
-      <div class="small muted">Ngày ${esc(l.date)}${l.worker ? ` · ${esc(l.worker)}` : ''} · ${esc(l.by)} · ${esc(l.at)}${l.note ? `<br>${esc(l.note)}` : ''}${l.cancelled ? '<br><b>Đã huỷ</b>' : ''}</div>
-      <div>${l.canCancel ? `<button class="btn sm danger" data-cancel="${esc(l.id)}">Huỷ</button>` : ''}</div>
+      <div class="small muted">Ngày ${esc(l.date)}${l.worker ? ` · ${esc(l.worker)}` : ''} · ${esc(l.by)} · ${esc(l.at)}${l.note ? `<br>${esc(l.note)}` : ''}${l.cancelled ? '<br><b>Đã huỷ</b>' : ''}
+        ${l.confirmed_by ? `<br>XN: ${esc(l.confirmed_by)} · ${esc(l.confirmed_at)}` : ''}${l.approved_by ? `<br>Duyệt: ${esc(l.approved_by)} · ${esc(l.approved_at)}` : ''}
+        ${l.updated_by ? `<br>${l.state === 'deleted' ? 'Xoá' : 'Sửa'}: ${esc(l.updated_by)} · ${esc(l.updated_at)}${l.edit_note ? ` · ${esc(l.edit_note)}` : ''}` : ''}</div>
+      <div></div>
+      ${l.review_note && l.state === 'pending' ? `<div class="notice small log-full">Trả về: ${esc(l.review_note)}</div>` : ''}
+      ${l.canConfirm || l.canEdit || l.canDelete ? `<div class="row gap wrap log-full">
+        ${l.canConfirm ? `<button class="btn sm primary" data-confirm="${esc(l.id)}">Xác nhận</button>` : ''}
+        ${l.canEdit ? `<button class="btn sm" data-edit="${esc(l.id)}">Sửa</button>` : ''}
+        ${l.canDelete ? `<button class="btn sm danger" data-del="${esc(l.id)}">Xoá</button>` : ''}
+        ${l.state !== 'pending' && l.canEdit ? '<span class="small muted">Quyền kỹ thuật</span>' : ''}
+      </div>` : ''}
     </li>`).join('')}
   </ul></details>`;
 }
@@ -521,7 +660,10 @@ function renderItem() {
   $('#btn-entry', v)?.addEventListener('click', () => openEntry(ctx));
   $$('[data-close]', v).forEach((b) => b.addEventListener('click', () => palletAction(b.dataset.close, 'close')));
   $$('[data-reopen]', v).forEach((b) => b.addEventListener('click', () => palletAction(b.dataset.reopen, 'reopen')));
-  $$('[data-cancel]', v).forEach((b) => b.addEventListener('click', () => cancelLog(b.dataset.cancel)));
+  $$('[data-del]', v).forEach((b) => b.addEventListener('click', () => deleteLog(b.dataset.del)));
+  $$('[data-edit]', v).forEach((b) => b.addEventListener('click', () => editLog(b.dataset.edit)));
+  $$('[data-confirm]', v).forEach((b) => b.addEventListener('click', () => confirmLogs([b.dataset.confirm])));
+  $('[data-confirm-all]', v)?.addEventListener('click', () => confirmLogs(ctx.logs.filter((l) => l.canConfirm).map((l) => l.id)));
   $('[data-transfer]', v)?.addEventListener('click', (e) => goTab('transfer', `&ref=${encodeURIComponent(e.currentTarget.dataset.transfer)}`));
 }
 
@@ -594,10 +736,10 @@ function renderEntry() {
         <div class="erow head"><span>Công đoạn</span><span>SL đạt</span>${ng ? '<span>NG</span>' : ''}</div>
         ${ctx.teamSteps.map((st) => {
           const v = e.vals[st.id] || {};
-          const remain = Math.max(0, st.required - st.done);
+          const remain = Math.max(0, st.required - st.done - (st.pending || 0));
           return `<div class="erow" data-step="${esc(st.id)}">
             <div class="einfo"><b>${st.no}. ${esc(st.stage)}</b>
-              <small>Đã ${fmt(st.done)}/${fmt(st.required)} · còn ${fmt(remain)}</small>
+              <small>Đã ${fmt(st.done)}/${fmt(st.required)}${st.pending ? ` · chờ XN ${fmt(st.pending)}` : ''} · còn ${fmt(remain)}</small>
               ${st.prevStage ? `<small>CĐ trước ${esc(st.prevStage)}: ${fmt(st.prevDone)}</small>` : ''}</div>
             <input type="number" class="eq" inputmode="numeric" min="0" step="1" placeholder="0" value="${v.qty ?? ''}" aria-label="SL đạt ${esc(st.stage)}">
             ${ng ? `<input type="number" class="en" inputmode="numeric" min="0" step="1" placeholder="0" value="${v.ng ?? ''}" aria-label="NG ${esc(st.stage)}">` : ''}
@@ -618,7 +760,8 @@ function renderEntry() {
       <table class="tbl confirm"><tbody>
         <tr><th>Ngày làm</th><td>${esc(fmtDate(e.date))}${e.date !== ctx.today ? ' <span class="badge warn">nhập lùi</span>' : ''}</td></tr>
         ${e.worker ? `<tr><th>Người làm</th><td>${esc(e.worker)}</td></tr>` : ''}
-        ${rows.map((r) => `<tr${r.auto ? ' class="auto"' : ''}><th>${esc(r.st.stage)}</th><td><b>${fmt(r.qty)}</b>${r.ng ? ` · NG ${fmt(r.ng)}` : ''}${r.auto ? ' <span class="badge">bù</span>' : ''} <span class="small muted">→ tổng ${fmt(r.st.done + r.qty)}/${fmt(r.st.required)}</span></td></tr>`).join('')}
+        ${rows.map((r) => `<tr${r.auto ? ' class="auto"' : ''}><th>${esc(r.st.stage)}</th><td><b>${fmt(r.qty)}</b>${r.ng ? ` · NG ${fmt(r.ng)}` : ''}${r.auto ? ' <span class="badge">bù</span>' : ''} <span class="small muted">→ tổng ${fmt(r.st.done + (r.st.pending || 0) + r.qty)}/${fmt(r.st.required)}</span></td></tr>`).join('')}
+        <tr><td colspan="2" class="small muted">Sau khi lưu, các dòng ở trạng thái <b>Chờ xác nhận</b>: bạn còn sửa/xoá được cho tới khi tổ trưởng xác nhận.</td></tr>
         ${e.note ? `<tr><th>Ghi chú</th><td>${esc(e.note)}</td></tr>` : ''}
       </tbody></table>
       ${skips.length ? `<div class="ex-skip">
@@ -710,7 +853,7 @@ function checkEntry(e, rows) {
   const batch = new Map(used.map((r) => [r.st.id, r.qty]));
   const pal = ctx.pallets.find((p) => p.id === e.pallet);
   for (const r of used) {
-    const total = r.st.done + r.qty;
+    const total = r.st.done + (r.st.pending || 0) + r.qty; // cùng cách tính với server (gồm SL chờ xác nhận)
     if (r.st.required && total > r.st.required) warnings.push(`${r.st.stage}: tổng sau khi nhập ${fmt(total)} > SL cần ${fmt(r.st.required)}`);
     if (r.st.prevId && r.qty) {
       const avail = (r.st.prevDone || 0) + (batch.get(r.st.prevId) || 0);
@@ -804,7 +947,7 @@ async function saveEntry(d) {
     d.close();
     renderItem();
     const filled = e.fill === true ? skipRows(e, rows).length : 0;
-    toast(`Đã lưu ${palletLabel(e).replace(/&[^;]+;/g, '')}: ${rows.map((x) => `${x.st.stage} ${fmt(x.qty)}`).join(', ')}${filled ? ` (+ bù ${filled} CĐ bỏ qua)` : ''}`);
+    toast(`Đã lưu ${palletLabel(e).replace(/&[^;]+;/g, '')}: ${rows.map((x) => `${x.st.stage} ${fmt(x.qty)}`).join(', ')}${filled ? ` (+ bù ${filled} CĐ bỏ qua)` : ''} – chờ tổ trưởng xác nhận`);
   } catch (err) {
     e.busy = false;
     if (err.status === 401) { d.close(); return; }
@@ -831,16 +974,90 @@ async function palletAction(id, action) {
   } catch (e) { if (e.status !== 401) toast(e.message, true); }
 }
 
-async function cancelLog(id) {
-  const l = state.ctx.logs.find((x) => x.id === id);
-  const ok = await ask('Huỷ dòng sản lượng?', `<p><b>${esc(l?.stage)}</b> · ${fmt(l?.qty)} · ngày ${esc(l?.date)}</p>
-    <p class="small muted">Hệ thống ghi thêm 1 dòng âm để giữ lịch sử, không xoá dòng cũ.</p>`, 'Huỷ dòng này');
-  if (!ok) return;
+const vnToIso = (s) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s || ''); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : (s || ''); };
+
+async function logAction(body, okMsg) {
   try {
-    const r = await api('/api/output', { method: 'POST', body: { action: 'cancel', code: state.ctx.code, log_id: id } });
+    const r = await api('/api/output', { method: 'POST', body: { code: state.ctx.code, ...body } });
     state.ctx = r.context;
     renderItem();
-    toast('Đã huỷ');
+    toast(okMsg);
+  } catch (e) { if (e.status !== 401) toast(e.message, true); }
+}
+
+const REASON_FIELD = `<label class="field">Lý do (bắt buộc – ghi vào lịch sử)<input id="ed-reason" maxlength="200" placeholder="VD: tổ trưởng xác nhận sai, phiếu ghi 80"></label>`;
+
+/**
+ * Hộp thoại xoá 1 dòng SL. l = { stage, qty, date, pallet, state }.
+ * Trả body gửi /api/output (chưa có code) hoặc null nếu huỷ. Dòng đã xác nhận → bắt buộc lý do.
+ */
+async function deleteLogDialog(l) {
+  const tech = l.state !== 'pending';
+  const ok = await ask('Xoá dòng sản lượng?', `<p><b>${esc(l.stage)}</b> · ${fmt(l.qty)} · ngày ${esc(fmtDate(vnToIso(l.date)))} · pallet ${esc(l.pallet || '–')} ${logBadge(l.state)}</p>
+    <p class="small muted">Dòng được đánh dấu “Đã xoá” (vẫn giữ trong lịch sử), không còn tính vào sản lượng.</p>
+    ${tech ? `<p class="notice small">Dòng đã được tổ trưởng xác nhận – bạn đang xoá bằng quyền kỹ thuật.</p>${REASON_FIELD}` : ''}`, 'Xoá dòng này');
+  if (!ok) return null;
+  const reason = $('#ed-reason')?.value.trim() || '';
+  if (tech && reason.length < 3) { toast('Cần nhập lý do xoá', true); return null; }
+  return { action: 'delete', log_id: l.id, reason };
+}
+
+/**
+ * Hộp thoại sửa 1 dòng SL. l = { id, stage, qty, ng, date, worker, note, by, at, pallet, state }.
+ * opts = { hasNg, today }. Trả body gửi /api/output (chưa có code) hoặc null.
+ */
+async function editLogDialog(l, opts) {
+  const tech = l.state !== 'pending';
+  const note = String(l.note || '').replace(/^Bù CĐ bỏ qua( – )?/, '');
+  const ok = await ask(`Sửa dòng: ${l.stage}`, `
+    <p class="small muted">Pallet ${esc(l.pallet || '–')} · nhập bởi ${esc(l.by)} lúc ${esc(l.at)} ${logBadge(l.state)}</p>
+    ${tech ? '<p class="notice small">Dòng đã được tổ trưởng xác nhận – bạn đang sửa trực tiếp bằng quyền kỹ thuật. Giá trị cũ → mới được ghi vào lịch sử.</p>' : ''}
+    <div class="grid2">
+      <label class="field">SL đạt<input type="number" id="ed-qty" inputmode="numeric" min="0" step="1" value="${l.qty}"></label>
+      ${opts.hasNg ? `<label class="field">NG<input type="number" id="ed-ng" inputmode="numeric" min="0" step="1" value="${l.ng || ''}"></label>` : ''}
+      <label class="field">Ngày làm<input type="date" id="ed-date" value="${esc(vnToIso(l.date))}" max="${esc(opts.today)}"></label>
+      <label class="field">Người / nhóm làm<input id="ed-worker" maxlength="100" value="${esc(l.worker || '')}"></label>
+    </div>
+    <label class="field">Ghi chú<input id="ed-note" maxlength="300" value="${esc(note)}"></label>
+    ${tech ? REASON_FIELD : ''}`, 'Lưu sửa');
+  if (!ok) return null;
+  const qty = Number($('#ed-qty').value || 0);
+  const ng = Number($('#ed-ng')?.value || 0);
+  if (!Number.isInteger(qty) || qty < 0 || !Number.isInteger(ng) || ng < 0) { toast('Số lượng phải là số nguyên ≥ 0', true); return null; }
+  const reason = $('#ed-reason')?.value.trim() || '';
+  if (tech && reason.length < 3) { toast('Cần nhập lý do sửa', true); return null; }
+  return {
+    action: 'edit', log_id: l.id, qty, ng, work_date: $('#ed-date').value,
+    worker: $('#ed-worker').value.trim(), note: $('#ed-note').value.trim(), reason,
+  };
+}
+
+async function deleteLog(id) {
+  const l = state.ctx.logs.find((x) => x.id === id);
+  if (!l) return;
+  const body = await deleteLogDialog({ ...l, pallet: l.pallet_no });
+  if (body) logAction(body, 'Đã xoá dòng');
+}
+
+async function editLog(id) {
+  const ctx = state.ctx;
+  const l = ctx.logs.find((x) => x.id === id);
+  if (!l) return;
+  const body = await editLogDialog({ ...l, pallet: l.pallet_no }, { hasNg: ctx.hasNg, today: ctx.today });
+  if (body) logAction(body, 'Đã sửa dòng');
+}
+
+async function confirmLogs(ids) {
+  if (!ids.length) return;
+  const ls = state.ctx.logs.filter((l) => ids.includes(l.id));
+  const ok = await ask(`Xác nhận ${ids.length} dòng sản lượng?`, `<ul class="small">${ls.map((l) => `<li>${esc(l.stage)} · pallet ${esc(l.pallet_no)} · <b>${fmt(l.qty)}</b>${l.ng ? ` · NG ${fmt(l.ng)}` : ''} · ngày ${esc(l.date)}</li>`).join('')}</ul>
+    <p class="small muted">Sau khi xác nhận, SL được tính vào sản lượng tổ và thống kê không sửa/xoá được nữa (chỉ kỹ thuật).</p>`, 'Xác nhận');
+  if (!ok) return;
+  try {
+    const r = await api('/api/review', { method: 'POST', body: { action: 'confirm', ids } });
+    setBadge(r.counts);
+    toast(r.message);
+    openCode(state.ctx.code, false);
   } catch (e) { if (e.status !== 401) toast(e.message, true); }
 }
 
@@ -850,7 +1067,7 @@ async function cancelLog(id) {
   try {
     const r = await api('/api/auth');
     state.clientId = r.clientId;
-    if (r.user) { setUser(r.user); route(); } else showLogin(r.error || '');
+    if (r.user) { setUser(r.user); if (r.maintenance) applyMaint(r.maintenance); if (!r.maintenance?.on || r.user.tech) route(); else show('v-loading'); } else showLogin(r.error || '');
   } catch (e) {
     show('v-login');
     $('#login-msg').textContent = `Không kết nối được máy chủ: ${e.message}`;

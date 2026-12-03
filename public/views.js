@@ -63,19 +63,149 @@ async function handover(id, action, reason, after) {
 
 /* ---------------- Việc của tôi ---------------- */
 
-async function showWork(data) {
+/* ----- Xác nhận (tổ trưởng) / duyệt (KT, QĐ) dòng sản lượng ----- */
+
+/** 1 dòng SL trong danh sách xác nhận / duyệt. opts: { pick, reject, edit } */
+function rvLine(x, opts = {}) {
+  return `<li class="rv-line">
+    ${opts.pick ? `<input type="checkbox" class="rv-ck" data-id="${esc(x.id)}" aria-label="Chọn dòng">` : ''}
+    <div class="grow">
+      <div class="row gap"><b class="grow">${x.stepNo}. ${esc(x.stage)}${x.count ? ' <span class="badge">tính SL</span>' : ''}</b>
+        <b class="rv-q">${fmt(x.qty)}</b>${x.ng ? `<span class="small" style="color:var(--bad)">NG ${fmt(x.ng)}</span>` : ''}</div>
+      <div class="small muted">Pallet ${esc(x.pallet || '–')} · ngày làm ${esc(fmtDate(x.date))}${x.worker ? ` · CN: ${esc(x.worker)}` : ''} · TK: ${esc(x.by)} ${esc(String(x.at).slice(11, 16))}</div>
+      ${x.confirmedBy ? `<div class="small muted">XN: ${esc(x.confirmedBy)} · ${esc(x.confirmedAt)}</div>` : ''}
+      ${x.note ? `<div class="small muted">“${esc(x.note)}”</div>` : ''}
+      ${x.updatedBy ? `<div class="small rv-edited">Đã sửa: ${esc(x.updatedBy)} · ${esc(x.updatedAt)}${x.editNote ? ` · ${esc(x.editNote)}` : ''}</div>` : ''}
+      ${x.reviewNote ? `<div class="notice small">Trả về: ${esc(x.reviewNote)}</div>` : ''}
+    </div>
+    <div class="rv-act">
+      <button class="btn sm" data-open="${esc(x.code)}" title="Mở chi tiết">Mở</button>
+      ${opts.edit ? `<button class="btn sm" data-rv-edit="${esc(x.id)}">Sửa</button>` : ''}
+      ${opts.reject ? `<button class="btn sm danger" data-reject="${esc(x.id)}">Trả về</button>` : ''}
+    </div>
+  </li>`;
+}
+
+/** Nhóm dòng theo khoá, giữ thứ tự xuất hiện. */
+function groupBy(list, key) {
+  const m = new Map();
+  for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
+  return [...m.entries()];
+}
+
+function rvGroups(list, key, head, opts = {}) {
+  return groupBy(list, key).map(([k, xs]) => `<div class="rv-grp">
+    <label class="rv-gh">${opts.pick ? `<input type="checkbox" class="rv-gck" data-grp="${esc(k)}" aria-label="Chọn cả nhóm">` : ''}<span class="grow">${head(xs)}</span><span class="badge">${xs.length}</span></label>
+    <ul class="list" data-grp-list="${esc(k)}">${xs.map((x) => rvLine(x, opts)).join('')}</ul>
+  </div>`).join('');
+}
+
+const sumQ = (xs) => xs.reduce((a, x) => a + x.qty, 0);
+const sumCount = (xs) => xs.filter((x) => x.count).reduce((a, x) => a + x.qty, 0);
+const sumM3 = (xs) => xs.filter((x) => x.count).reduce((a, x) => a + x.m3, 0);
+
+/* ---------------- Việc của tôi: xác nhận SL (tổ trưởng / tổ phó) ---------------- */
+
+function reviewCards(rv) {
+  const out = [];
+  if (rv.canApprove) {
+    const n = rv.counts?.approve || 0;
+    out.push(`<button class="card item rv-link${n ? ' attn' : ''}" data-go-tab="approve">
+      <b>Duyệt sản lượng → đo lường OEE</b> <span class="badge${n ? ' warn' : ' off'}">${fmt(n)} ngày chờ duyệt</span>
+      <span class="small muted">Màn hình riêng của kỹ thuật / quản đốc</span></button>`);
+  }
+  if (isLead()) {
+    const list = rv.pending;
+    out.push(`<div class="card${list.length ? ' attn' : ''}" data-rv="confirm">
+      <h2>Chờ tổ trưởng xác nhận SL <span class="badge${list.length ? '' : ' off'}">${list.length}</span></h2>
+      ${list.length ? `<p class="small muted">Thống kê đã nhập, chưa tính vào sản lượng. Kiểm tra với phiếu pallet rồi xác nhận; sai thì <b>Trả về</b> kèm lý do để thống kê sửa.</p>
+        <div class="rv-bar"><label><input type="checkbox" class="rv-all"> Chọn tất cả</label><span class="grow"></span>
+          <button class="btn sm primary" data-rv-do="confirm" disabled>Xác nhận <span class="rv-n">0</span> dòng</button></div>
+        ${rvGroups(list, (x) => `${x.team}|${x.pallet_id}|${x.partRef}`,
+          (xs) => `${lvTag(xs[0].level)} <b>${esc(xs[0].partName)}</b> · Pallet ${esc(xs[0].pallet || '–')}<div class="small muted">${esc(xs[0].teamName)} · ${esc(xs[0].moNo)}${xs[0].lsxStt ? ` · dòng ${esc(xs[0].lsxStt)}` : ''} · ${esc(xs[0].product)}</div>`,
+          { pick: true, reject: true })}
+        ${rv.pendingMore ? `<p class="small muted">… và ${fmt(rv.pendingMore)} dòng khác.</p>` : ''}`
+        : '<p class="muted small">Không có dòng nào chờ bạn xác nhận.</p>'}
+    </div>`);
+  }
+  if (rv.own?.length) {
+    const back = rv.own.filter((x) => x.reviewNote).length;
+    out.push(`<details class="card${back ? ' attn' : ''}" ${back ? 'open' : ''}>
+      <summary><span class="grow">SL tổ tôi đã nhập, chờ tổ trưởng xác nhận${back ? ` · <b>${back} bị trả về</b>` : ''}</span><span class="badge">${rv.own.length}</span></summary>
+      <p class="small muted">Còn sửa / xoá được: bấm <b>Mở</b> → Nhật ký nhập SL.</p>
+      ${rvGroups(rv.own, (x) => `${x.team}|${x.pallet_id}|${x.partRef}`, (xs) => `<b>${esc(xs[0].partName)}</b> · Pallet ${esc(xs[0].pallet || '–')} <span class="small muted">· ${esc(xs[0].teamName)}</span>`)}
+    </details>`);
+  }
+  return out.join('');
+}
+
+/** Gắn chọn dòng / chọn nhóm / nút xác nhận-duyệt / trả về / sửa. `after(r)` chạy với kết quả /api/review. */
+function bindReview(v, after, rows = []) {
+  for (const card of $$('[data-rv]', v)) {
+    const action = card.dataset.rv;
+    const btn = $('[data-rv-do]', card);
+    const sync = () => {
+      const n = $$('.rv-ck:checked', card).length;
+      if (btn) { btn.disabled = !n; $('.rv-n', btn).textContent = n; }
+      $$('.rv-gck', card).forEach((g) => {
+        const cks = $$('.rv-ck', $(`[data-grp-list="${CSS.escape(g.dataset.grp)}"]`, card));
+        g.checked = cks.length > 0 && cks.every((c) => c.checked);
+        g.indeterminate = !g.checked && cks.some((c) => c.checked);
+      });
+      const all = $('.rv-all', card);
+      if (all) { const c = $$('.rv-ck', card); all.checked = c.length > 0 && c.every((x) => x.checked); }
+    };
+    $$('.rv-ck', card).forEach((c) => c.addEventListener('change', sync));
+    $$('.rv-gck', card).forEach((g) => g.addEventListener('change', () => {
+      $$('.rv-ck', $(`[data-grp-list="${CSS.escape(g.dataset.grp)}"]`, card)).forEach((c) => { c.checked = g.checked; });
+      sync();
+    }));
+    $('.rv-all', card)?.addEventListener('change', (e) => { $$('.rv-ck', card).forEach((c) => { c.checked = e.target.checked; }); sync(); });
+    btn?.addEventListener('click', async () => {
+      const ids = $$('.rv-ck:checked', card).map((c) => c.dataset.id);
+      if (!ids.length) return;
+      const verb = action === 'confirm' ? 'Xác nhận' : 'Duyệt';
+      const note = action === 'confirm'
+        ? 'Sau khi xác nhận, SL được tính vào sản lượng tổ; thống kê không sửa/xoá được nữa (chỉ kỹ thuật).'
+        : 'Duyệt = xác nhận số liệu chuyển sang chương trình đo lường OEE.';
+      if (!await ask(`${verb} ${ids.length} dòng?`, `<p class="small muted">${note}</p>`, verb)) return;
+      reviewPost({ action, ids }, after);
+    });
+  }
+  $$('[data-reject]', v).forEach((b) => b.addEventListener('click', async () => {
+    const ok = await ask('Trả về cho thống kê', `<p class="small muted">Thống kê thấy lý do này trên dòng SL để sửa lại.</p>
+      <label class="field">Lý do (bắt buộc)<input id="rv-reason" maxlength="200" placeholder="VD: phiếu ghi 80, không phải 100"></label>`, 'Trả về');
+    if (!ok) return;
+    const reason = $('#rv-reason')?.value.trim() || '';
+    if (reason.length < 3) return toast('Cần nhập lý do trả về', true);
+    reviewPost({ action: 'reject', ids: [b.dataset.reject], reason }, after);
+  }));
+  $$('[data-go-tab]', v).forEach((b) => b.addEventListener('click', () => goTab(b.dataset.goTab)));
+}
+
+async function reviewPost(body, after) {
+  try {
+    const r = await api('/api/review', { method: 'POST', body });
+    toast(r.message);
+    after(r);
+  } catch (e) { if (e.status !== 401) toast(e.message, true); }
+}
+
+async function showWork(data, rv) {
   show('v-work');
   const v = $('#v-work');
-  if (!data) {
+  if (!data || !rv) {
     loading(v);
-    try { data = await api('/api/handover'); } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
+    try {
+      [data, rv] = await Promise.all([data || api('/api/handover'), rv || api('/api/review')]);
+    } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
   }
-  setBadge(data.inboxCount);
+  setBadge({ inbox: data.inboxCount, ...(rv.counts || {}) });
   const sec = (title, list, opts, empty) => `<div class="card${opts.attn && list.length ? ' attn' : ''}">
     <h2>${title} <span class="badge${list.length ? '' : ' off'}">${list.length}</span></h2>
     ${list.length ? `<ul class="list">${list.map((f) => palletItem(f, opts)).join('')}</ul>` : `<p class="muted small">${empty}</p>`}</div>`;
   const u = state.user;
-  const parts = [];
+  const parts = [reviewCards(rv)];
   if (isLead()) {
     parts.push(sec('Cần nhận', data.inbox, { receive: true, attn: true }, 'Không có pallet nào chờ tổ bạn nhận.'));
     parts.push(sec('Cần giao', data.toDeliver, { deliver: true }, 'Chưa có pallet nào xong công đoạn ra tổ.'));
@@ -83,9 +213,183 @@ async function showWork(data) {
   }
   if (data.returned.length) parts.push(sec('Bị trả lại', data.returned, {}, ''));
   if (u.statTeams?.length && !u.admin) parts.push(sec('Pallet đang mở của tổ', data.open, {}, 'Không có pallet đang mở.'));
-  if (!parts.length) parts.push('<div class="card"><p class="muted">Bạn không phụ trách tổ nào. Quyền tổ trưởng/thống kê cấp trong tab <b>To</b> của Sheet.</p></div>');
+  if (!parts.some(Boolean)) parts.push('<div class="card"><p class="muted">Bạn không phụ trách tổ nào. Quyền tổ trưởng/thống kê cấp trong tab <b>To</b> của Sheet.</p></div>');
   v.innerHTML = `<h1 class="page-title">Việc của tôi</h1>${parts.join('')}`;
   bindHandover(v, (r) => showWork(r));
+  bindReview(v, (r) => showWork(null, r));
+}
+
+/* ---------------- Duyệt sản lượng (kỹ thuật / quản đốc) → chuyển sang đo lường OEE ----------------
+   Duyệt theo TỔNG NGÀY (tách theo tổ để đối chiếu), không duyệt từng dòng. Tổng sai → "Mở các dòng":
+   kỹ thuật sửa trực tiếp (bắt buộc lý do, ghi tab Pallet Log History); KT / QĐ trả về cho thống kê. */
+
+const apvState = { open: '' };
+
+function apvDay(d, rv) {
+  const open = apvState.open === d.date;
+  const lines = open ? rv.confirmed : [];
+  return `<section class="apv-day" data-day="${esc(d.date)}">
+    <header><b class="grow">${esc(fmtDate(d.date))}</b>
+      <span class="small muted">${fmt(d.lines)} dòng${d.edited ? ` · <span class="rv-edited">${fmt(d.edited)} dòng đã sửa</span>` : ''}</span></header>
+    <table class="apv-tbl">
+      <thead><tr><th>Tổ</th><th>Dòng</th><th>SL tính tổ</th><th>m³</th></tr></thead>
+      <tbody>${d.teams.map((x) => `<tr><td>${esc(x.teamName)}${x.edited ? ' <span class="rv-edited small">• sửa</span>' : ''}</td><td>${fmt(x.lines)}</td><td>${fmt(x.qtyCount)}</td><td>${fmt3(x.m3)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td>Tổng ngày</td><td>${fmt(d.lines)}</td><td>${fmt(d.qtyCount)}</td><td>${fmt3(d.m3)}</td></tr></tfoot>
+    </table>
+    <div class="apv-foot">
+      <button class="btn primary" data-apv-ok="${esc(d.date)}" data-n="${d.lines}">Duyệt tổng ngày ${esc(fmtDate(d.date).slice(0, 5))}</button>
+      <button class="btn" data-apv-open="${esc(d.date)}">${open ? 'Đóng các dòng' : 'Tổng sai? Mở các dòng'}</button>
+    </div>
+    ${open ? `<div class="apv-lines">
+      <p class="small muted">${rv.canEdit ? 'Kỹ thuật: bấm <b>Sửa</b> để chỉnh trực tiếp (bắt buộc lý do, lưu lịch sử). ' : 'Chỉ kỹ thuật được sửa. '}<b>Trả về</b> → dòng quay lại “Chờ xác nhận” cho thống kê sửa.</p>
+      ${rvGroups(lines, (x) => x.team, (g) => `<b>${esc(g[0].teamName)}</b> <span class="small muted">· SL tính tổ ${fmt(sumCount(g))}</span>`, { reject: true, edit: rv.canEdit })}
+    </div>` : ''}
+  </section>`;
+}
+
+async function showApprove(rv) {
+  show('v-approve');
+  const v = $('#v-approve');
+  if (!state.user?.approver) {
+    v.innerHTML = '<h1 class="page-title">Duyệt sản lượng</h1><div class="card"><p class="muted">Chỉ kỹ thuật hoặc quản đốc được duyệt sản lượng.</p></div>';
+    return;
+  }
+  if (!rv) {
+    loading(v);
+    try { rv = await api(`/api/review${apvState.open ? `?date=${apvState.open}` : ''}`); } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
+  }
+  setBadge(rv.counts || {});
+  const days = rv.days || [];
+  if (apvState.open && !days.some((d) => d.date === apvState.open)) apvState.open = '';
+  const tot = days.reduce((a, d) => ({ lines: a.lines + d.lines, q: a.q + d.qtyCount, m3: a.m3 + d.m3 }), { lines: 0, q: 0, m3: 0 });
+  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Duyệt sản lượng · ${esc(state.user.factory || '')}</h1><button class="btn sm" id="apv-reload">Tải lại</button></div>
+    <p class="small muted">Số tổ trưởng đã xác nhận, tổng hợp theo ngày làm. <b>Duyệt</b> = xác nhận số liệu của ngày chuyển sang chương trình đo lường OEE.
+      Tổng sai thì mở các dòng của ngày đó để kiểm tra${state.user.tech ? ' và sửa' : ''}.</p>
+    <div class="tiles">
+      <div class="tile"><b>${fmt(days.length)}</b><span>ngày chờ duyệt</span></div>
+      <div class="tile"><b>${fmt(tot.lines)}</b><span>dòng</span></div>
+      <div class="tile"><b>${fmt(tot.q)}</b><span>SL tính tổ</span></div>
+      <div class="tile"><b>${fmt3(tot.m3)}</b><span>m³</span></div>
+    </div>
+    ${days.length ? days.map((d) => apvDay(d, rv)).join('') : '<div class="card"><p class="muted">Không có ngày nào chờ duyệt.</p></div>'}`;
+  $('#apv-reload', v).addEventListener('click', () => showApprove());
+  $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
+  $$('[data-apv-open]', v).forEach((b) => b.addEventListener('click', () => {
+    apvState.open = apvState.open === b.dataset.apvOpen ? '' : b.dataset.apvOpen;
+    showApprove();
+  }));
+  $$('[data-apv-ok]', v).forEach((b) => b.addEventListener('click', async () => {
+    const d = days.find((x) => x.date === b.dataset.apvOk);
+    if (!await ask(`Duyệt tổng ngày ${fmtDate(d.date)}?`, `<p>${fmt(d.lines)} dòng · SL tính tổ <b>${fmt(d.qtyCount)}</b> · ${fmt3(d.m3)} m³</p>
+      <p class="small muted">Số liệu ngày này được chốt và chuyển sang đo lường OEE.</p>`, 'Duyệt')) return;
+    try {
+      const r = await api('/api/review', { method: 'POST', body: { action: 'approve_day', date: d.date, expect: d.lines } });
+      toast(r.message);
+      if (apvState.open === d.date) apvState.open = '';
+      showApprove(r);
+    } catch (e) {
+      if (e.status === 401) return;
+      toast(e.message, true);
+      if (e.status === 409) showApprove();
+    }
+  }));
+  bindReview(v, () => showApprove());
+  $$('[data-rv-edit]', v).forEach((b) => b.addEventListener('click', async () => {
+    const x = (rv.confirmed || []).find((r) => r.id === b.dataset.rvEdit);
+    if (!x) return;
+    const body = await editLogDialog(x, { hasNg: rv.hasNg, today: rv.today });
+    if (!body) return;
+    try {
+      await api('/api/output', { method: 'POST', body: { ...body, code: x.code } });
+      toast('Đã sửa dòng – đã ghi lịch sử');
+      showApprove();
+    } catch (e) { if (e.status !== 401) toast(e.message, true); }
+  }));
+}
+
+/* ---------------- Chế độ bảo trì (kỹ thuật) ---------------- */
+
+/** Date → giá trị ô datetime-local theo giờ máy ("2026-12-03T17:30"). */
+const toLocalInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+
+async function maintCard(fresh) {
+  const box = $('#more-maint');
+  if (!box) return;
+  let m = state.maint;
+  if (!m || fresh) {
+    box.innerHTML = '<h2>Chế độ bảo trì</h2><p class="small muted">Đang kiểm tra…</p>';
+    try { m = (await api('/api/maintenance')).maintenance; } catch (e) { box.innerHTML = `<h2>Chế độ bảo trì</h2><p class="msg">${esc(e.message)}</p>`; return; }
+  }
+  const envLock = m.source === 'env';
+  const def = m.on && m.until ? new Date(m.until) : new Date(Date.now() + 60 * 60_000);
+  const min = toLocalInput(new Date(Date.now() + 2 * 60_000));
+  box.innerHTML = `<h2>Chế độ bảo trì ${m.on ? '<span class="badge warn">ĐANG BẬT</span>' : '<span class="badge off">tắt</span>'}</h2>
+    ${m.on ? `<p class="small">Dự kiến xong: <b>${esc(fmtTime(m.until) || 'chưa xác định')}</b>${m.by ? ` · bật bởi ${esc(m.by)}${m.at ? ` lúc ${esc(m.at)}` : ''}` : ''}</p>` : ''}
+    <p class="small muted">Khi bật, mọi người (trừ kỹ thuật / quản trị) bấm gì cũng thấy trang bảo trì với giờ dự kiến bên dưới; ai đang nhập dở sẽ <b>không lưu được</b> cho tới khi tắt. Có hiệu lực trong ≤ 15 giây. Không tự tắt khi hết giờ – nhớ bấm Tắt.</p>
+    ${envLock ? '<p class="small warn-text">Đang bật bằng biến môi trường MAINTENANCE trên Vercel – chỉ tắt được bằng cách xoá biến rồi redeploy.</p>' : `
+    <form id="maint-form" class="stack" autocomplete="off">
+      <label class="field">Giờ dự kiến kết thúc <input type="datetime-local" id="maint-until" required min="${min}" value="${esc(toLocalInput(def))}"></label>
+      <label class="field">Ghi chú hiện trên trang bảo trì (không bắt buộc) <input id="maint-note" maxlength="300" value="${esc(m.note || '')}" placeholder="VD: Nâng cấp phần duyệt sản lượng"></label>
+      <div class="row gap">
+        <button class="btn ${m.on ? '' : 'primary'}" type="submit">${m.on ? 'Cập nhật giờ / ghi chú' : 'Bật bảo trì'}</button>
+        ${m.on ? '<button class="btn primary" type="button" id="maint-off">Tắt bảo trì</button>' : ''}
+      </div>
+    </form>`}`;
+  if (envLock) return;
+  const post = async (body, btn) => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/maintenance', { method: 'POST', body });
+      applyMaint(r.maintenance);
+      toast(r.message);
+      maintCard();
+    } catch (e) { btn.disabled = false; if (e.status !== 401) toast(e.message, true); }
+  };
+  $('#maint-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = $('#maint-until').value;
+    const t = new Date(v); // datetime-local = giờ máy (VN) → gửi ISO UTC
+    if (!v || Number.isNaN(+t)) return toast('Nhập giờ dự kiến kết thúc', true);
+    if (+t < Date.now() + 60_000) return toast('Giờ kết thúc phải sau thời điểm hiện tại', true);
+    const note = $('#maint-note').value.trim();
+    if (!m.on && !await ask('Bật chế độ bảo trì?', `<p>Mọi người trừ kỹ thuật / quản trị sẽ bị chặn tới khi tắt.</p><p>Dự kiến xong: <b>${esc(fmtTime(t.toISOString()))}</b></p>
+      <p class="small muted">Nên báo trước thống kê / tổ trưởng để họ lưu xong phần đang nhập.</p>`, 'Bật bảo trì')) return;
+    post({ on: true, until: t.toISOString(), note }, e.submitter || $('#maint-form button[type=submit]'));
+  });
+  $('#maint-off')?.addEventListener('click', async (e) => {
+    if (!await ask('Tắt bảo trì?', '<p>Mọi người dùng lại được app ngay (≤ 15 giây).</p>', 'Tắt bảo trì')) return;
+    post({ on: false }, e.target);
+  });
+}
+
+/* ---------------- Chuyển đổi dữ liệu cũ (kỹ thuật, chạy 1 lần sau deploy) ---------------- */
+
+async function migrateCard() {
+  const box = $('#more-migrate');
+  if (!box) return;
+  box.innerHTML = '<p class="small muted">Đang kiểm tra…</p>';
+  let r;
+  try { r = await api('/api/migrate'); } catch (e) { box.innerHTML = `<p class="msg">${esc(e.message)}</p>`; return; }
+  const s = r.summary;
+  if (!s.rows) { box.innerHTML = '<p class="small muted">✓ Không còn dòng Pallet Log cũ cần chuyển đổi.</p>'; return; }
+  box.innerHTML = `<p class="small">Còn <b>${fmt(s.rows)}</b> dòng Pallet Log cũ (chưa có trạng thái / nhà máy):</p>
+    <ul class="small">
+      <li>${fmt(s.confirmed)} dòng → <b>Đã xác nhận</b>, chờ duyệt theo ngày (${fmt(s.days)} ngày${s.from ? `, ${esc(fmtDate(s.from))} – ${esc(fmtDate(s.to))}` : ''})</li>
+      <li>${fmt(s.deleted)} dòng huỷ kiểu cũ (dòng gốc + dòng âm) → <b>Đã xoá</b> (tổng không đổi)</li>
+      <li>${fmt(s.transfer)} dòng chuyển LSX → <b>Đã duyệt</b> (không phải sản lượng)</li>
+      ${s.factoryOnly ? `<li>${fmt(s.factoryOnly)} dòng chỉ điền cột nhà máy</li>` : ''}
+      <li>Theo nhà máy: ${Object.entries(s.byFactory).map(([k, n]) => `${esc(k)} ${fmt(n)}`).join(' · ')}</li>
+    </ul>
+    <button class="btn primary" id="mig-run" data-n="${s.rows}">Chuyển đổi ${fmt(s.rows)} dòng</button>`;
+  $('#mig-run').addEventListener('click', async (e) => {
+    if (!await ask('Chuyển đổi dữ liệu cũ?', `<p>Ghi trạng thái cho ${fmt(s.rows)} dòng Pallet Log. Chạy lại nhiều lần vẫn an toàn (chỉ đụng dòng còn trống).</p>`, 'Chuyển đổi')) return;
+    e.target.disabled = true; e.target.textContent = 'Đang ghi…';
+    try {
+      const x = await api('/api/migrate', { method: 'POST', body: { apply: true, expect: s.rows } });
+      toast(`Đã chuyển đổi ${fmt(x.written.rows)} dòng`);
+    } catch (err) { if (err.status !== 401) toast(err.message, true); }
+    migrateCard();
+  });
 }
 
 /* ---------------- Trên chuyền ---------------- */
@@ -273,7 +577,7 @@ function logEvent(e) {
   return `<li class="tl-item tl-${esc(e.type)}">
     <div class="tl-time">${esc(e.time.slice(0, 5))}</div>
     <button class="item tl-body" data-open="${esc(e.code)}">
-      <div class="row gap"><span class="badge ${cls}">${label}</span><b class="grow">${esc(e.partName)}</b>
+      <div class="row gap"><span class="badge ${cls}">${label}</span>${e.state === 'pending' ? '<span class="badge warn">chờ XN</span>' : e.state === 'deleted' ? '<span class="badge off">đã xoá</span>' : ''}<b class="grow${e.state === 'deleted' ? ' strike' : ''}">${esc(e.partName)}</b>
         <span class="tl-q${e.qty < 0 ? ' neg' : ''}">${e.qty > 0 && !hand ? '+' : ''}${fmt(e.qty)}</span></div>
       <div class="small">${what}</div>
       <div class="small muted">${lvTag(e.level)} ${esc(e.moNo)}${e.lsxStt ? ` · dòng ${esc(e.lsxStt)}` : ''}${e.pallet ? ` · pallet ${esc(e.pallet)}` : ''}${e.ng ? ` · NG ${fmt(e.ng)}` : ''}</div>
@@ -316,8 +620,8 @@ async function showLog() {
       ${LOG_FILTER.map(([k, n]) => `<button data-type="${k}" aria-pressed="${logState.type === k}">${n}</button>`).join('')}
     </div>
     <div class="tiles">
-      <div class="tile"><b>${fmt(r.sum.lines)}</b><span>dòng nhập SL</span></div>
-      <div class="tile"><b>${fmt(r.sum.counted)}</b><span>SL ở CĐ tính SL</span></div>
+      <div class="tile"><b>${fmt(r.sum.lines)}</b><span>dòng nhập SL${r.sum.pending ? ` (${fmt(r.sum.pending)} chờ XN)` : ''}</span></div>
+      <div class="tile"><b>${fmt(r.sum.counted)}</b><span>SL ở CĐ tính SL (đã XN)</span></div>
       <div class="tile"><b>${fmt3(r.sum.m3)}</b><span>m³ (theo dòng nhập)</span></div>
       <div class="tile"><b>${fmt(r.sum.people)}</b><span>người nhập</span></div>
     </div>
@@ -504,9 +808,12 @@ function showMore() {
       <p class="title" style="font-size:18px">${esc(u.name)}</p>
       <div class="muted">${esc(u.email)}</div>
       <dl class="kv">
+        <dt>Nhà máy</dt><dd>${esc(u.factory || '—')}${u.factories?.length > 1 ? ` <span class="small muted">(được vào: ${esc(u.factories.join(', '))} – bấm nút ${esc(u.factory)} trên cùng để đổi)</span>` : ''}</dd>
         <dt>Vai trò</dt><dd>${esc(u.role || '—')}</dd>
         <dt>Nhập SL tổ</dt><dd>${esc(u.admin ? 'tất cả' : names(u.statTeams))}</dd>
         <dt>Tổ trưởng</dt><dd>${esc(u.admin ? 'tất cả (quản lý)' : names(u.leadTeams))}</dd>
+        <dt>Duyệt SL</dt><dd>${u.approver ? 'có (kỹ thuật / quản đốc)' : '—'}</dd>
+        <dt>Sửa SL đã XN</dt><dd>${u.tech ? 'có (kỹ thuật)' : '—'}</dd>
       </dl>
     </div>
     <div class="card">
@@ -516,11 +823,14 @@ function showMore() {
       </div>
       <p class="small muted">"Theo máy" tự đổi sáng/tối theo cài đặt của điện thoại.</p>
     </div>
+    ${u.tech ? '<div class="card" id="more-maint"></div>' : ''}
+    ${u.tech ? '<div class="card"><h2>Chuyển đổi dữ liệu cũ</h2><div id="more-migrate"></div></div>' : ''}
     <div class="card menu">
       <button class="item" data-go-tab="sync">Đồng bộ sản xuất<span class="small muted">Chi tiết → Lắp ráp, cụm → Đóng gói: thiếu gì, dí tổ nào</span></button>
       ${canTransfer() ? '<button class="item" data-go-tab="transfer">Chuyển chi tiết giữa LSX<span class="small muted">Cùng BOM, có nhật ký</span></button>' : ''}
       <button class="item" data-go-tab="log">Nhật ký thống kê<span class="small muted">Dòng thời gian nhập SL, giao nhận</span></button>
-      <button class="item" data-go-tab="work">Pallet bị trả lại / việc của tôi</button>
+      ${u.approver ? '<button class="item" data-go-tab="approve">Duyệt sản lượng → OEE<span class="small muted">Kỹ thuật / quản đốc duyệt tổng theo ngày; kỹ thuật sửa trực tiếp có lý do</span></button>' : ''}
+      <button class="item" data-go-tab="work">Việc của tôi<span class="small muted">Xác nhận SL, giao nhận, pallet bị trả lại</span></button>
       ${installEvt ? '<button class="item" id="more-install">Cài app vào điện thoại</button>' : ''}
       <button class="item danger" id="more-logout">Đăng xuất</button>
     </div>`;
@@ -531,6 +841,7 @@ function showMore() {
   $$('[data-go-tab]', $('#v-more')).forEach((b) => b.addEventListener('click', () => goTab(b.dataset.goTab)));
   $('#more-install')?.addEventListener('click', () => $('#btn-install').click());
   $('#more-logout').addEventListener('click', logout);
+  if (u.tech) { maintCard(); migrateCard(); }
 }
 
 /* ---------------- Chuyển LSX ---------------- */

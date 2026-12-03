@@ -26,14 +26,33 @@ before(async () => {
   installFakeFetch();
   setupEnv();
   h = {};
-  for (const n of ['auth', 'scan', 'output', 'pallet', 'handover', 'wip', 'report', 'transfer', 'log', 'sync']) h[n] = (await import(`../api/${n}.js`)).default;
+  for (const n of ['auth', 'scan', 'output', 'pallet', 'handover', 'wip', 'report', 'transfer', 'log', 'sync', 'review']) h[n] = (await import(`../api/${n}.js`)).default;
 });
 
-async function call(name, { method = 'GET', url = '/', body, cookie } = {}) {
+async function raw(name, { method = 'GET', url = '/', body, cookie } = {}) {
   const req = { method, url, headers: { host: 'app.test', origin: 'https://app.test', cookie: cookie || '' }, body };
   const res = { statusCode: 200, headers: {}, body: '', setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body = b; } };
   await h[name](req, res);
   return { status: res.statusCode, json: JSON.parse(res.body) };
+}
+// Các kịch bản giao nhận / sản lượng dưới đây giả định SL đã được tổ trưởng xác nhận:
+// sau mỗi lần nhập thành công, tổ trưởng (admin = quản lý) xác nhận ngay mọi dòng chờ.
+// Riêng test "chờ xác nhận chưa tính" gọi raw() để giữ dòng ở trạng thái chờ.
+async function call(name, opts = {}) {
+  const r = await raw(name, opts);
+  if (name === 'output' && opts.body?.action === 'add' && r.status === 200) {
+    await confirmAll();
+    r.json.context = (await raw('scan', { url: `/api/scan?code=${encodeURIComponent(opts.body.code)}`, cookie: opts.cookie })).json;
+  }
+  return r;
+}
+async function confirmAll() {
+  const cookie = await as('admin@ns.vn');
+  const list = await raw('review', { cookie });
+  const ids = list.json.pending.map((x) => x.id);
+  if (!ids.length) return;
+  const r = await raw('review', { method: 'POST', cookie, body: { action: 'confirm', ids } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
 }
 const cookies = {};
 async function as(email) {
@@ -277,4 +296,66 @@ test('đồng bộ sản xuất: cần đăng nhập; trả về cụm cho Lắp
   assert.ok(r.json.dg.parents.some((p) => p.ref === `${P}-SP`));
   const def = await call('sync', { url: '/api/sync', cookie: await as('lead.lr@ns.vn') });
   assert.ok(def.json.lr.parents.every((p) => p.status !== 'idle' && p.status !== 'done'));
+});
+
+test('SL chờ xác nhận chưa tính sản lượng / chặn giao; tổ trưởng xác nhận → tính; KT/QĐ duyệt', async () => {
+  const tk = await as('tk.sc@ns.vn');
+  const admin = await as('admin@ns.vn');
+  const leadSc = await as('lead.sc@ns.vn');
+  const before = (await raw('report', { url: '/api/report?period=day', cookie: admin })).json.teams.find((x) => x.code === 'SC').cur.ct;
+  const ctx = (await raw('scan', { url: `/api/scan?code=${W2}-SC`, cookie: tk })).json;
+  const [s1, s2] = ctx.teamSteps;
+  const a = await raw('output', { method: 'POST', cookie: tk, body: { action: 'add', code: `${W2}-SC`, new_pallet: { no: 'PEND' }, entries: [{ id: s1.id, qty: 7 }, { id: s2.id, qty: 7 }], confirm: true } });
+  assert.equal(a.status, 200, JSON.stringify(a.json));
+  const pal = a.json.context.pallets.find((p) => p.no === 'PEND');
+  assert.equal(pal.pending, 2);
+  assert.equal(pal.perStep[s2.id], 7);           // pallet vẫn thấy SL đã nhập để nhập tiếp
+  assert.equal(pal.canDeliver, false);
+  // Chưa tính vào sản lượng
+  const mid = (await raw('report', { url: '/api/report?period=day', cookie: admin })).json.teams.find((x) => x.code === 'SC').cur.ct;
+  assert.equal(mid, before);
+  // Tổ trưởng SC thấy 2 dòng chờ, chuông đếm; tổ trưởng TC không thấy; thống kê không xác nhận được
+  const cnt = await raw('handover', { url: '/api/handover?count=1', cookie: leadSc });
+  assert.equal(cnt.json.confirm, 2);
+  const lst = await raw('review', { cookie: leadSc });
+  const ids = lst.json.pending.map((x) => x.id);
+  assert.equal(ids.length, 2);
+  assert.equal((await raw('review', { cookie: await as('lead.tc@ns.vn') })).json.pending.length, 0);
+  assert.equal((await raw('review', { method: 'POST', cookie: tk, body: { action: 'confirm', ids } })).status, 403);
+  // Giao khi còn dòng chờ → chặn
+  assert.equal((await raw('handover', { method: 'POST', cookie: leadSc, body: { action: 'deliver', pallet_id: pal.id } })).status, 400);
+  // Trả về có lý do → thống kê thấy ghi chú
+  assert.equal((await raw('review', { method: 'POST', cookie: leadSc, body: { action: 'reject', ids: [ids[0]], reason: '' } })).status, 400);
+  const rj = await raw('review', { method: 'POST', cookie: leadSc, body: { action: 'reject', ids: [ids[0]], reason: 'sai số' } });
+  assert.equal(rj.status, 200, JSON.stringify(rj.json));
+  const seen = (await raw('scan', { url: `/api/scan?code=${W2}-SC`, cookie: tk })).json.logs.find((l) => l.id === ids[0]);
+  assert.match(seen.review_note, /sai số/);
+  assert.equal(seen.state, 'pending');
+  // Xác nhận → tính sản lượng, giao được
+  const ok = await raw('review', { method: 'POST', cookie: leadSc, body: { action: 'confirm', ids } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  assert.equal(ok.json.pending.length, 0);
+  const after = (await raw('report', { url: '/api/report?period=day', cookie: admin })).json.teams.find((x) => x.code === 'SC').cur.ct;
+  assert.equal(after, before + 7);
+  // Duyệt theo TỔNG NGÀY: tổ trưởng không duyệt được; KT/QĐ thấy tổng ngày (tách theo tổ), mở ngày ra thấy từng dòng
+  const day = ok.json.today;
+  assert.equal((await raw('review', { method: 'POST', cookie: leadSc, body: { action: 'approve_day', date: day, expect: 1 } })).status, 403);
+  const ap = await raw('review', { url: `/api/review?date=${day}`, cookie: admin });
+  const d = ap.json.days.find((x) => x.date === day);
+  assert.ok(d && d.lines >= 2);
+  assert.ok(d.teams.some((x) => x.team === 'SC'));
+  assert.equal(ap.json.counts.approve, ap.json.days.length);
+  assert.ok(ids.every((id) => ap.json.confirmed.some((x) => x.id === id)));
+  // Số dòng đang xem lệch với Sheet → 409, không duyệt
+  assert.equal((await raw('review', { method: 'POST', cookie: admin, body: { action: 'approve_day', date: day, expect: d.lines - 1 } })).status, 409);
+  const done = await raw('review', { method: 'POST', cookie: admin, body: { action: 'approve_day', date: day, expect: d.lines } });
+  assert.equal(done.status, 200, JSON.stringify(done.json));
+  assert.ok(!done.json.days.some((x) => x.date === day));
+  const hd = SHEETS['Pallet Log'][0];
+  const row = SHEETS['Pallet Log'].find((r) => r[hd.indexOf('log_id')] === ids[0]);
+  assert.equal(row[hd.indexOf('status')], 'Đã duyệt');
+  assert.equal(row[hd.indexOf('approved_by')], 'admin@ns.vn');
+  assert.equal(row[hd.indexOf('confirmed_by')], 'lead.sc@ns.vn');
+  assert.equal((await raw('review', { method: 'POST', cookie: admin, body: { action: 'reject', ids, reason: 'xem lại' } })).status, 400);
+  assert.equal((await raw('handover', { method: 'POST', cookie: leadSc, body: { action: 'deliver', pallet_id: pal.id } })).status, 200);
 });

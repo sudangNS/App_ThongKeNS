@@ -490,3 +490,54 @@ details.sp.st-skew { border-color: var(--warn); box-shadow: inset 4px 0 0 var(--
 .wchip { display: inline-block; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; margin: 2px 2px 0 0; }
 .wchip.start { border-style: dashed; color: var(--muted); }
 .sk .btn { margin-top: 6px; }
+
+/* ----- Xác nhận / duyệt SL ----- */
+.badge.ok { background: var(--brand-soft); color: var(--good); }
+.strike { text-decoration: line-through; color: var(--muted); }
+.log .log-full { grid-column: 1 / -1; margin-top: 6px; }
+.log.st-pending { box-shadow: inset 3px 0 0 var(--warn); padding-left: 8px; }
+.rv-bar { display: flex; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 2; background: var(--card); padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.rv-bar label { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.rv-grp { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; overflow: hidden; }
+.rv-gh { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--line); cursor: pointer; }
+.rv-grp .list { margin: 0; padding: 0 10px; }
+.rv-line { display: flex; gap: 8px; align-items: flex-start; }
+.rv-line .rv-q { font-size: 17px; }
+.rv-act { display: flex; flex-direction: column; gap: 4px; }
+.rv-ck, .rv-gck, .rv-all { width: 20px; height: 20px; flex: none; margin-top: 2px; accent-color: var(--brand); }
+
+.rv-link { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; text-align: left; }
+.rv-edited { color: var(--warn); }
+
+.factory-btn {
+  background: var(--brand-ink); color: var(--brand); border: 0; border-radius: 999px; padding: 4px 12px;
+  font: 700 14px/1.4 system-ui, sans-serif; cursor: pointer; min-height: 32px;
+}
+.factory-btn:disabled { cursor: default; opacity: .9; }
+.apv-day { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; overflow: hidden; }
+.apv-day > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--brand-soft); }
+.apv-day > header b { font-size: 16px; }
+.apv-tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+.apv-tbl th, .apv-tbl td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: right; }
+.apv-tbl th:first-child, .apv-tbl td:first-child { text-align: left; }
+.apv-tbl tfoot td { font-weight: 700; }
+.apv-day .apv-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+.apv-day .apv-lines { padding: 0 12px 10px; }
+
+/* ---------- Bảo trì ---------- */
+.maint { position: fixed; inset: 0; z-index: 1000; background: var(--bg); overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.maint[hidden] { display: none; }
+body.maint-on { overflow: hidden; }
+.maint-card { max-width: 440px; width: 100%; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px 20px; }
+.maint-card h1 { margin: 8px 0; font-size: 22px; }
+.maint-ico { font-size: 44px; line-height: 1; }
+.maint-when { display: flex; flex-direction: column; gap: 4px; margin: 18px 0; padding: 14px; border-radius: 10px; background: var(--brand-soft); }
+.maint-when b { font-size: 22px; }
+.maint-note { margin: 0 0 12px; white-space: pre-wrap; }
+.maint-warn { margin: 0 0 12px; padding: 10px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 14px; text-align: left; }
+.warn-text { color: var(--warn); }
+.center-row { justify-content: center; flex-wrap: wrap; }
+.maint-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; background: var(--warn-soft); color: var(--warn); font-size: 14px; border-bottom: 1px solid var(--line); }
+.maint-bar .btn { margin-left: auto; }
+#maint-form .row { margin-top: 10px; }
+#maint-form .field + .field { margin-top: 8px; }

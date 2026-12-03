@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 
 import { SHEETS, P, installFakeFetch, setupEnv, idToken } from './fake-google.js';
 
+SHEETS.Users.push(['qd@ns.vn', 'Quản đốc A', 'Quản đốc', 'TRUE']);
+
 /* ---------- Gọi handler như Vercel ---------- */
 let handlers;
 before(async () => {
@@ -16,6 +18,7 @@ before(async () => {
     output: (await import('../api/output.js')).default,
     pallet: (await import('../api/pallet.js')).default,
     handover: (await import('../api/handover.js')).default,
+    review: (await import('../api/review.js')).default,
   };
 });
 
@@ -113,9 +116,21 @@ test('nhập nhiều công đoạn cùng lúc với pallet mới', async () => {
   assert.equal(log[1], pal[0]);
   assert.match(log[3], /^\d{2}\/\d{2}\/\d{4}$/);
   assert.equal(log[7], '100');
+  // Sheet cũ chưa có cột trạng thái → app tự thêm cột; dòng mới = Chờ xác nhận, chưa tính
+  const hd = SHEETS['Pallet Log'][0];
+  for (const c of ['status', 'confirmed_by', 'confirmed_at', 'approved_by', 'approved_at', 'updated_by', 'updated_at', 'review_note']) assert.ok(hd.includes(c), c);
+  assert.equal(log[hd.indexOf('status')], 'Chờ xác nhận');
   const ctx = r.json.context;
-  assert.deepEqual(ctx.teamSteps.map((s) => s.done), [100, 100]);
+  assert.deepEqual(ctx.teamSteps.map((s) => s.done), [0, 0]);
+  assert.deepEqual(ctx.teamSteps.map((s) => s.pending), [100, 100]);
   assert.equal(ctx.pallets[0].qty, 200);
+  assert.equal(ctx.pallets[0].pending, 2);
+  // Quản lý (Kỹ thuật = tổ trưởng mọi tổ) xác nhận → tính
+  const ids = ctx.logs.filter((l) => l.state === 'pending').map((l) => l.id);
+  const c = await call('review', { method: 'POST', cookie: await login('admin@ns.vn'), body: { action: 'confirm', ids } });
+  assert.equal(c.status, 200, JSON.stringify(c.json));
+  const after = await call('scan', { url: `/api/scan?code=${W2}-SC`, cookie });
+  assert.deepEqual(after.json.teamSteps.map((s) => s.done), [100, 100]);
 });
 
 test('cảnh báo vượt công đoạn trước cần xác nhận; chặn công đoạn của tổ khác', async () => {
@@ -152,32 +167,107 @@ test('không có quyền tổ → không được nhập', async () => {
   assert.equal(r.status, 403);
 });
 
-test('huỷ dòng: ghi dòng âm, không huỷ 2 lần; đóng pallet chặn nhập thêm', async () => {
+test('sửa / xoá: thống kê chỉ trước khi tổ trưởng xác nhận; sau đó chỉ kỹ thuật', async () => {
   const cookie = await login('tk.sc@ns.vn');
-  const scan = await call('scan', { url: `/api/scan?code=${W2}-SC`, cookie });
-  const target = scan.json.logs.find((l) => l.canCancel);
-  const c = await call('output', { method: 'POST', cookie, body: { action: 'cancel', code: `${W2}-SC`, log_id: target.id } });
-  assert.equal(c.status, 200, JSON.stringify(c.json));
-  const last = SHEETS['Pallet Log'].at(-1);
-  assert.equal(Number(last[7]), -target.qty);
-  assert.ok(last[8].startsWith(`HUỶ ${target.id}`));
-  assert.ok(c.json.context.logs.find((l) => l.id === target.id).cancelled);
-  const again = await call('output', { method: 'POST', cookie, body: { action: 'cancel', code: `${W2}-SC`, log_id: target.id } });
-  assert.equal(again.status, 400);
+  const admin = await login('admin@ns.vn'); // Kỹ thuật
+  const qd = await login('qd@ns.vn');       // Quản đốc: duyệt được, không sửa dòng đã xác nhận
+  const code = `${W2}-SC`;
+  const hd = SHEETS['Pallet Log'][0];
+  const rowOf = (id) => SHEETS['Pallet Log'].find((r) => r[hd.indexOf('log_id')] === id);
+  let ctx = (await call('scan', { url: `/api/scan?code=${code}`, cookie })).json;
+  const pend = ctx.logs.find((l) => l.state === 'pending'); // dòng Rong 50 của test trước
+  const conf = ctx.logs.find((l) => l.state === 'confirmed');
+  assert.ok(pend.canEdit && pend.canDelete);
+  assert.ok(!conf.canEdit && !conf.canDelete);
 
-  const pid = c.json.context.pallets[0].id;
-  // Pallet còn tổ sau → không "đóng" được, phải để tổ trưởng Giao
-  const cl = await call('pallet', { method: 'POST', cookie, body: { code: `${W2}-SC`, pallet_id: pid, action: 'close' } });
-  assert.equal(cl.status, 400);
-  const admin = await login('admin@ns.vn');
-  const d = await call('handover', { method: 'POST', cookie: admin, body: { action: 'deliver', pallet_id: pid } });
+  // Thống kê sửa dòng chờ xác nhận
+  const e = await call('output', { method: 'POST', cookie, body: { action: 'edit', code, log_id: pend.id, qty: 40, worker: 'Tổ B', note: 'sửa', work_date: ctx.today } });
+  assert.equal(e.status, 200, JSON.stringify(e.json));
+  assert.equal(rowOf(pend.id)[hd.indexOf('qty')], '40');
+  assert.equal(rowOf(pend.id)[hd.indexOf('updated_by')], 'tk.sc@ns.vn');
+  assert.equal((await call('output', { method: 'POST', cookie, body: { action: 'edit', code, log_id: pend.id, qty: 0 } })).status, 400);
+  // Thống kê không sửa / xoá được dòng đã xác nhận; quản đốc cũng không
+  assert.equal((await call('output', { method: 'POST', cookie, body: { action: 'edit', code, log_id: conf.id, qty: 1 } })).status, 403);
+  assert.equal((await call('output', { method: 'POST', cookie, body: { action: 'delete', code, log_id: conf.id } })).status, 403);
+  assert.equal((await call('output', { method: 'POST', cookie: qd, body: { action: 'edit', code, log_id: conf.id, qty: 1 } })).status, 403);
+  // Kỹ thuật sửa được dòng đã xác nhận (giữ trạng thái) – bắt buộc lý do, ghi tab lịch sử
+  assert.equal((await call('output', { method: 'POST', cookie: admin, body: { action: 'edit', code, log_id: conf.id, qty: 99 } })).status, 400);
+  const k = await call('output', { method: 'POST', cookie: admin, body: { action: 'edit', code, log_id: conf.id, qty: 99, reason: 'đếm lại pallet' } });
+  assert.equal(k.status, 200, JSON.stringify(k.json));
+  assert.equal(rowOf(conf.id)[hd.indexOf('status')], 'Đã xác nhận');
+  assert.match(rowOf(conf.id)[hd.indexOf('edit_note')], /SL: 100 → 99/);
+  const H = SHEETS['Pallet Log History'];
+  assert.ok(H, 'app tự tạo tab Pallet Log History');
+  const hh = H[0];
+  const last = H.at(-1);
+  assert.equal(last[hh.indexOf('log_id')], conf.id);
+  assert.equal(last[hh.indexOf('action')], 'Sửa');
+  assert.equal(last[hh.indexOf('status_before')], 'Đã xác nhận');
+  assert.match(last[hh.indexOf('changes')], /SL: 100 → 99/);
+  assert.equal(last[hh.indexOf('reason')], 'đếm lại pallet');
+  assert.equal(last[hh.indexOf('by')], 'admin@ns.vn');
+  assert.equal(H.filter((r) => r[hh.indexOf('log_id')] === pend.id).length, 1, 'thống kê sửa dòng chờ cũng ghi lịch sử');
+  assert.equal((await call('output', { method: 'POST', cookie: admin, body: { action: 'edit', code, log_id: conf.id, qty: 99, reason: 'xx x' } })).status, 400, 'không đổi gì');
+  assert.equal(k.json.context.teamSteps.find((s) => s.id === conf.step).done, 99);
+
+  // Thống kê xoá dòng chờ: status = Đã xoá, dòng vẫn còn trong Sheet; xoá lần 2 bị chặn
+  const n = SHEETS['Pallet Log'].length;
+  const d = await call('output', { method: 'POST', cookie, body: { action: 'delete', code, log_id: pend.id } });
   assert.equal(d.status, 200, JSON.stringify(d.json));
+  assert.equal(SHEETS['Pallet Log'].length, n);
+  assert.equal(rowOf(pend.id)[hd.indexOf('status')], 'Đã xoá');
+  assert.equal((await call('output', { method: 'POST', cookie, body: { action: 'delete', code, log_id: pend.id } })).status, 400);
+
+  // Quản đốc duyệt được; thống kê không
+  const ids = d.json.context.logs.filter((l) => l.state === 'confirmed').map((l) => l.id);
+  assert.equal((await call('review', { method: 'POST', cookie, body: { action: 'approve', ids } })).status, 403);
+  const ap = await call('review', { method: 'POST', cookie: qd, body: { action: 'approve', ids } });
+  assert.equal(ap.status, 200, JSON.stringify(ap.json));
+  // Dòng đã duyệt: thống kê không sửa được, kỹ thuật xoá được
+  assert.equal((await call('output', { method: 'POST', cookie, body: { action: 'edit', code, log_id: ids[0], qty: 5 } })).status, 403);
+  assert.equal((await call('output', { method: 'POST', cookie: admin, body: { action: 'delete', code, log_id: ids[0] } })).status, 400);
+  assert.equal((await call('output', { method: 'POST', cookie: admin, body: { action: 'delete', code, log_id: ids[0], reason: 'nhập trùng' } })).status, 200);
+  assert.equal(SHEETS['Pallet Log History'].at(-1)[SHEETS['Pallet Log History'][0].indexOf('action')], 'Xoá');
+
+  // Đóng pallet: còn tổ sau → phải Giao; dòng chờ chặn giao
+  ctx = (await call('scan', { url: `/api/scan?code=${code}`, cookie })).json;
+  const pid = ctx.pallets[0].id;
+  assert.equal((await call('pallet', { method: 'POST', cookie, body: { code, pallet_id: pid, action: 'close' } })).status, 400);
+  const add = await call('output', { method: 'POST', cookie, body: { action: 'add', code, pallet_id: pid, entries: [{ id: `${W2}-S02`, qty: 1 }], confirm: true } });
+  assert.equal(add.status, 200, JSON.stringify(add.json));
+  assert.equal((await call('handover', { method: 'POST', cookie: admin, body: { action: 'deliver', pallet_id: pid } })).status, 400);
+  const newLog = add.json.context.logs.find((l) => l.state === 'pending').id;
+  assert.equal((await call('review', { method: 'POST', cookie: admin, body: { action: 'confirm', ids: [newLog] } })).status, 200);
+  const dv = await call('handover', { method: 'POST', cookie: admin, body: { action: 'deliver', pallet_id: pid } });
+  assert.equal(dv.status, 200, JSON.stringify(dv.json));
   assert.equal(SHEETS.Pallet[1][5], 'Chờ nhận');
-  assert.equal(SHEETS.Pallet[1][12], 'admin@ns.vn');
-  const add = await call('output', { method: 'POST', cookie, body: { action: 'add', code: `${W2}-SC`, pallet_id: pid, entries: [{ id: `${W2}-S01`, qty: 1 }] } });
-  assert.equal(add.status, 400);
-  const re = await call('pallet', { method: 'POST', cookie, body: { code: `${W2}-SC`, pallet_id: pid, action: 'reopen' } });
-  assert.equal(re.status, 403);
+  const more = await call('output', { method: 'POST', cookie, body: { action: 'add', code, pallet_id: pid, entries: [{ id: `${W2}-S01`, qty: 1 }] } });
+  assert.equal(more.status, 400);
+  assert.equal((await call('pallet', { method: 'POST', cookie, body: { code, pallet_id: pid, action: 'reopen' } })).status, 403);
+});
+
+test('tổ trưởng nhiều người (tổ trưởng, tổ phó cách nhau dấu phẩy); người kiêm thống kê vẫn phải xác nhận riêng', async () => {
+  const to = SHEETS.To.find((r) => r[0] === 'T-LR');
+  to[2] = 'tt.lr@ns.vn, tp.lr@ns.vn';
+  to[4] = 'tp.lr@ns.vn';
+  SHEETS.Users.push(['tt.lr@ns.vn', 'TT LR', 'Tổ trưởng', 'TRUE'], ['tp.lr@ns.vn', 'TP LR', 'Tổ phó', 'TRUE']);
+  (await import('../api/_lib/data.js')).invalidate('to'); // tab To cache 2 phút trong function
+  const tt = await call('auth', { cookie: await login('tt.lr@ns.vn') });
+  assert.deepEqual(tt.json.user.leadTeams, ['LR']);
+  const tp = await call('auth', { cookie: await login('tp.lr@ns.vn') });
+  assert.deepEqual(tp.json.user.leadTeams, ['LR']);
+  assert.deepEqual(tp.json.user.statTeams, ['LR']);
+  // Tổ phó kiêm thống kê: nhập xong vẫn "Chờ xác nhận", phải bấm xác nhận riêng
+  const ck = await login('tp.lr@ns.vn');
+  const code = `${P}-SP-LR`;
+  const ctx = (await call('scan', { url: `/api/scan?code=${code}`, cookie: ck })).json;
+  assert.equal(ctx.canWrite && ctx.canConfirm, true);
+  const a = await call('output', { method: 'POST', cookie: ck, body: { action: 'add', code, new_pallet: { no: 'LR1' }, entries: [{ id: ctx.teamSteps[0].id, qty: 2 }], confirm: true } });
+  assert.equal(a.status, 200, JSON.stringify(a.json));
+  const line = a.json.context.logs.find((l) => l.state === 'pending');
+  assert.ok(line && line.canConfirm);
+  const c = await call('review', { method: 'POST', cookie: ck, body: { action: 'confirm', ids: [line.id] } });
+  assert.equal(c.status, 200, JSON.stringify(c.json));
 });
 
 test('chặn request ghi từ trang khác (CSRF)', async () => {

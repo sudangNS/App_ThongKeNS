@@ -21,6 +21,7 @@
   <header class="top">
     <a class="brand" href="/" data-nav="home">Thống kê NS</a>
     <div class="row gap">
+      <button id="btn-factory" class="factory-btn" type="button" hidden title="Đổi nhà máy">NS1</button>
       <button id="btn-install" class="btn sm" type="button" hidden>Cài app</button>
       <button id="btn-bell" class="bell" type="button" aria-label="Pallet chờ nhận" hidden>
         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
@@ -28,6 +29,7 @@
       </button>
     </div>
   </header>
+  <div id="maint-bar" class="maint-bar" role="status" hidden></div>
 
   <main>
     <section id="v-loading" class="center"><div class="spinner" aria-label="Đang tải"></div></section>
@@ -64,6 +66,7 @@
     <section id="v-more" hidden></section>
     <section id="v-transfer" hidden></section>
     <section id="v-sync" hidden></section>
+    <section id="v-approve" hidden></section>
   </main>
 
   <nav id="tabbar" class="tabbar" aria-label="Chức năng" hidden>
@@ -86,6 +89,8 @@
   </dialog>
   <dialog id="entry" class="sheet-dlg" aria-label="Nhập sản lượng"></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
+  <!-- Trang bảo trì: phủ lên trên, KHÔNG xoá màn hình bên dưới → hết bảo trì, người đang nhập dở làm tiếp được -->
+  <div id="maint" class="maint" role="alertdialog" aria-modal="true" aria-labelledby="maint-h" hidden></div>
 
   <script src="/vendor/html5-qrcode.min.js" defer></script>
   <script src="/app.js" defer></script>

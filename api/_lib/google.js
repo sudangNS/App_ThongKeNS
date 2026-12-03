@@ -1,6 +1,6 @@
 // Gọi Google Sheets API bằng Service Account (không dùng thư viện ngoài).
 import crypto from 'node:crypto';
-import { HttpError, env } from './util.js';
+import { HttpError, env, colLetter } from './util.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets';
@@ -86,5 +86,43 @@ export async function updateCells(sheet, data) {
       valueInputOption: 'USER_ENTERED',
       data: data.map((d) => ({ range: `${q(sheet)}!${d.range}`, values: [[d.value]] })),
     }),
+  });
+}
+
+/** Danh sách tên tab hiện có. */
+export async function sheetTitles() {
+  const meta = await call(`?${new URLSearchParams({ fields: 'sheets(properties(title))' })}`);
+  return (meta.sheets || []).map((s) => s.properties.title);
+}
+
+/**
+ * Thêm cột tiêu đề mới vào cuối dòng 1 của tab (mở rộng lưới nếu tab không đủ cột; tạo tab nếu chưa có).
+ * `start` = chỉ số (0) của cột đầu tiên cần ghi, thường = số cột tiêu đề hiện có.
+ */
+export async function addHeaderColumns(sheet, start, names) {
+  if (!names.length) return;
+  const meta = await call(`?${new URLSearchParams({ fields: 'sheets(properties(sheetId,title,gridProperties(columnCount)))' })}`);
+  const p = (meta.sheets || []).map((s) => s.properties).find((x) => x.title === sheet);
+  if (!p) { // tab chưa có → tạo tab mới rồi ghi dòng tiêu đề
+    await call(':batchUpdate', { method: 'POST', body: JSON.stringify({ requests: [{ addSheet: { properties: { title: sheet } } }] }) });
+    await updateCells(sheet, names.map((n, i) => ({ range: `${colLetter(i)}1`, value: n })));
+    return;
+  }
+  const need = start + names.length - (p.gridProperties?.columnCount || 0);
+  if (need > 0) {
+    await call(':batchUpdate', {
+      method: 'POST',
+      body: JSON.stringify({ requests: [{ appendDimension: { sheetId: p.sheetId, dimension: 'COLUMNS', length: need } }] }),
+    });
+  }
+  await updateCells(sheet, names.map((n, i) => ({ range: `${colLetter(start + i)}1`, value: n })));
+}
+
+/** Ghi nhiều vùng ô: data = [{ range: "L2:L40" (không gồm tên tab), values: [[…], …] }]. */
+export async function updateRanges(sheet, data) {
+  if (!data.length) return null;
+  return call('/values:batchUpdate', {
+    method: 'POST',
+    body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: data.map((d) => ({ range: `${q(sheet)}!${d.range}`, values: d.values })) }),
   });
 }

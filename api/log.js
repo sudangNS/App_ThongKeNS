@@ -5,6 +5,7 @@
 // Mỗi dòng nhập SL có cờ `count` = công đoạn đó có được tính vào sản lượng tổ hay không (công đoạn cuối của tổ).
 import { handler, send, HttpError, vnNow, parseDay, num, norm } from './_lib/util.js';
 import { requireUser } from './_lib/session.js';
+import { logState, isCounted } from './_lib/data.js';
 import { model, palletFlow, isTransferNote, CANCEL_PREFIX, SKIP_NOTE } from './_lib/flow.js';
 
 const MAX_EVENTS = 800;
@@ -32,7 +33,7 @@ export default handler({
 
     const events = [];
     // ----- Pallet Log -----
-    for (const l of t.pallet_log.rows) {
+    for (const l of t.pallet_log.all || t.pallet_log.rows) {
       if (parseDay(l.created_at) !== date) continue;
       const s = m.steps.get(String(l.mo_route_id || '').trim());
       if (!s || (team && s.team !== team)) continue;
@@ -45,7 +46,7 @@ export default handler({
         ...partInfo(s.part), code: `${s.part.ref}-${s.team}`,
         pallet: palletNo.get(l.pallet_id) || '', qty: num(l.qty), ng: num(l.qty_ng),
         m3: num(l.qty) * s.part.m3f, workDate: work && work !== date ? work : '',
-        worker: l.worker || '', note,
+        worker: l.worker || '', note, state: logState(l), valid: isCounted(l),
       });
     }
     // ----- Giao / nhận / trả lại pallet -----
@@ -76,13 +77,14 @@ export default handler({
 
     events.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
     // Tóm tắt trong ngày: SL được tính sản lượng tổ (dòng nhập + bù + huỷ, không tính chuyển LSX)
-    const sum = { lines: 0, counted: 0, m3: 0, people: 0 };
+    const sum = { lines: 0, counted: 0, m3: 0, people: 0, pending: 0 };
     const people = new Set();
     for (const e of events) {
-      if (!['add', 'fill', 'cancel'].includes(e.type)) continue;
+      if (!['add', 'fill', 'cancel'].includes(e.type) || e.state === 'deleted') continue;
       sum.lines++;
       people.add(norm(e.by));
-      if (e.count) { sum.counted += e.qty; sum.m3 += e.m3; }
+      if (e.state === 'pending') sum.pending++;
+      if (e.count && e.valid) { sum.counted += e.qty; sum.m3 += e.m3; }
     }
     sum.people = people.size;
 

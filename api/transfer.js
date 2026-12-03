@@ -4,8 +4,9 @@
 //   Ghi 1 dòng tab Transfer + cặp dòng Pallet Log cho mỗi công đoạn 1..up_to: −qty ở nguồn, +qty ở đích,
 //   ghi chú "CHUYỂN <id> …". Báo cáo sản lượng ngày bỏ qua các dòng này. Hoàn tác = chuyển ngược lại.
 import { handler, send, readBody, HttpError, newId, vnNow, textCell, num } from './_lib/util.js';
-import { load, appendObjects, canTransfer } from './_lib/data.js';
+import { load, appendObjects, canTransfer, ensureColumns, LOG_COLUMNS, LOG_ST } from './_lib/data.js';
 import { requireUser } from './_lib/session.js';
+import { FCOL } from './_lib/factory.js';
 import { model, TRANSFER_PREFIX } from './_lib/flow.js';
 
 const TABLES = ['mo_routing', 'mo', 'mo_detail', 'bom_wood', 'pallet_log'];
@@ -96,8 +97,12 @@ export default handler({
     const row = (s, q, note) => ({
       log_id: newId(), pallet_id: '', mo_route_id: s.id, work_date: date, start_time: '', end_time: '',
       worker: '', qty: q, qty_ng: '', note: textCell(note, 300), created_by: acc.email, created_at: stamp,
+      // Chuyển LSX không phải sản lượng → không qua xác nhận / duyệt OEE (OEE bỏ dòng có ghi chú "CHUYỂN …")
+      status: LOG_ST.APPROVED, [FCOL]: acc.factory,
     });
-    await appendObjects('pallet_log', t.pallet_log.header, pairs.flatMap(([s, d]) => [
+    let header = t.pallet_log.header;
+    if (await ensureColumns('pallet_log', LOG_COLUMNS)) header = (await load(['pallet_log'], ['pallet_log'])).pallet_log.header;
+    await appendObjects('pallet_log', header, pairs.flatMap(([s, d]) => [
       row(s, -qty, `${TRANSFER_PREFIX}${id} → ${dst.moNo} (${dst.ref}) – ${reason}`),
       row(d, qty, `${TRANSFER_PREFIX}${id} ← ${src.moNo} (${src.ref}) – ${reason}`),
     ]));

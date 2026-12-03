@@ -7,10 +7,11 @@
 //   return : tổ trưởng tổ nhận trả lại (bắt buộc lý do) → "Trả lại", pallet về lại tổ giao
 // Chỉ nhận đủ SL hoặc trả lại (không sửa SL khi nhận).
 import { handler, send, readBody, HttpError, newId, vnNow, textCell, colLetter } from './_lib/util.js';
-import { load, appendObjects, invalidate, canLead } from './_lib/data.js';
+import { load, appendObjects, invalidate, canLead, logState } from './_lib/data.js';
 import { updateCells } from './_lib/google.js';
-import { requireUser } from './_lib/session.js';
+import { requireUser, loadScoped } from './_lib/session.js';
 import { model, palletFlow, palletBrief, ST } from './_lib/flow.js';
+import { reviewCounts } from './_lib/review.js';
 
 const FLOW_TABLES = ['mo_routing', 'mo', 'mo_detail', 'bom_wood', 'pallet', 'pallet_log'];
 
@@ -37,11 +38,13 @@ export default handler({
   async GET(req, res) {
     const url = new URL(req.url, 'http://x');
     const { acc, t } = await requireUser(req, FLOW_TABLES);
-    const flow = palletFlow(t, model(t));
+    const m = model(t);
+    const flow = palletFlow(t, m);
     const lead = new Set(acc.leadTeams);
     const inboxCount = flow.filter((f) => f.state === 'waiting' && f.dest && lead.has(f.dest.team)).length;
-    if (url.searchParams.get('count') === '1') return send(res, 200, { inbox: inboxCount });
-    send(res, 200, { inboxCount, ...lists(acc, flow) });
+    const review = reviewCounts(acc, t, m); // dòng SL chờ tôi xác nhận / duyệt
+    if (url.searchParams.get('count') === '1') return send(res, 200, { inbox: inboxCount, ...review });
+    send(res, 200, { inboxCount, review, ...lists(acc, flow) });
   },
 
   async POST(req, res) {
@@ -65,7 +68,9 @@ export default handler({
       if (!canLead(acc, f.team)) throw new HttpError(403, `Chỉ tổ trưởng ${f.teamName} được giao pallet này`);
       if (f.state !== 'open') throw new HttpError(400, `Pallet đang ở trạng thái "${f.status}"`);
       if (!f.dest) throw new HttpError(400, 'Chi tiết đã xong công đoạn cuối, không cần giao – dùng "Hoàn thành"');
-      if (!(f.qtyOut > 0)) throw new HttpError(400, `Pallet chưa có SL ở công đoạn ra tổ "${f.exitStage}"`);
+      const pend = (t.pallet_log.all || []).filter((l) => l.pallet_id === f.id && logState(l) === 'pending').length;
+      if (pend) throw new HttpError(400, `Pallet còn ${pend} dòng SL chờ tổ trưởng xác nhận – xác nhận trước khi giao`);
+      if (!(f.qtyOut > 0)) throw new HttpError(400, `Pallet chưa có SL đã xác nhận ở công đoạn ra tổ "${f.exitStage}"`);
       await updateCells('Pallet', [cell('status', ST.WAIT), cell('closed_at', now), cell('closed_by', acc.email)].filter(Boolean));
       msg = `Đã giao ${f.qtyOut} cho ${f.dest.teamName}`;
     } else if (body.action === 'receive') {
@@ -92,7 +97,7 @@ export default handler({
     } else throw new HttpError(400, 'action không hợp lệ');
 
     invalidate('pallet');
-    const t2 = await load(['users', 'to', 'works', ...FLOW_TABLES], ['pallet']);
+    const t2 = await loadScoped(acc, FLOW_TABLES, ['pallet']);
     const flow = palletFlow(t2, model(t2));
     const inboxCount = flow.filter((x) => x.state === 'waiting' && x.dest && acc.leadTeams.includes(x.dest.team)).length;
     send(res, 200, { ok: true, message: msg, inboxCount, ...lists(acc, flow) });

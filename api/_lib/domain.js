@@ -1,6 +1,6 @@
 // Nghiệp vụ: giải mã QR, dựng thông tin chi tiết / cụm / sản phẩm, sản lượng theo công đoạn.
 import { HttpError, norm, num, parseDay, vnNow } from './util.js';
-import { teamCoder, teamList, teamIdToCode, canWrite, canLead } from './data.js';
+import { teamCoder, teamList, teamIdToCode, canWrite, canLead, canEditLog, logState } from './data.js';
 import { CANCEL_PREFIX, isTransferNote, model, palletFlow, palletBrief, production, destOf } from './flow.js';
 
 export { CANCEL_PREFIX };
@@ -38,10 +38,10 @@ export function parseCode(raw, t) {
   return { code, partRef: code, team: '' };
 }
 
-/** Tổng Pallet Log theo mo_route_id: qty đạt, qty_ng. */
-function logSums(t) {
+/** Tổng Pallet Log theo mo_route_id: qty đạt, qty_ng. `rows` mặc định = dòng hợp lệ. */
+function logSums(t, rows = t.pallet_log.rows) {
   const sums = new Map();
-  for (const l of t.pallet_log.rows) {
+  for (const l of rows) {
     const id = l.mo_route_id;
     if (!id) continue;
     const s = sums.get(id) || { qty: 0, ng: 0 };
@@ -70,6 +70,8 @@ export function buildContext(t, acc, raw) {
   const head = steps[0];
 
   const sums = logSums(t);
+  const allLogs = t.pallet_log.all || t.pallet_log.rows;
+  const pendSums = logSums(t, allLogs.filter((l) => logState(l) === 'pending'));
   const doneOf = (r) => Math.max(num(r.qty_done), sums.get(r.mo_route_id)?.qty || 0);
   const ngOf = (r) => sums.get(r.mo_route_id)?.ng || 0;
   const stepView = (r) => ({
@@ -81,6 +83,7 @@ export function buildContext(t, acc, raw) {
     required: num(r.qty_required),
     done: doneOf(r),
     ng: ngOf(r),
+    pending: pendSums.get(r.mo_route_id)?.qty || 0, // SL đã nhập nhưng chưa được tổ trưởng xác nhận
     status: r.status,
   });
 
@@ -176,7 +179,7 @@ export function buildContext(t, acc, raw) {
   const out = {
     code, partRef: head.part_ref, team: null, groups,
     product: productView, part: partView, cum: cumView, spChildren,
-    canWrite: false, canLead: false, hasNg: t.pallet_log.header.includes('qty_ng'),
+    canWrite: false, canLead: false, canConfirm: false, hasNg: t.pallet_log.header.includes('qty_ng'),
     teamSteps: [], pallets: [], incoming: [], logs: [], today: vnNow().iso,
   };
   if (!team) return out;
@@ -187,6 +190,7 @@ export function buildContext(t, acc, raw) {
   out.team = { code: team, name: teamName(team) };
   out.canWrite = canWrite(acc, team);
   out.canLead = canLead(acc, team);
+  out.canConfirm = out.canLead; // tổ trưởng (hoặc quản lý) xác nhận SL thống kê đã nhập
 
   const idx = (r) => steps.indexOf(r);
   const tSteps = steps.filter((s) => coder(s) === team);
@@ -203,7 +207,9 @@ export function buildContext(t, acc, raw) {
   // ----- Pallet & nhật ký của tổ cho chi tiết này -----
   const ids = new Set(tSteps.map((s) => s.mo_route_id));
   const stageOf = new Map(tSteps.map((s) => [s.mo_route_id, s.stage]));
-  const teamLogs = t.pallet_log.rows.filter((l) => ids.has(l.mo_route_id));
+  // Mọi dòng của tổ (kể cả chờ xác nhận / đã xoá) – pallet tính cả SL chờ xác nhận để nhập tiếp cho đúng
+  const teamLogsAll = allLogs.filter((l) => ids.has(l.mo_route_id));
+  const teamLogs = teamLogsAll.filter((l) => logState(l) !== 'deleted');
   const m = model(t);
   const flow = palletFlow(t, m);
   const flowById = new Map(flow.map((f) => [f.id, f]));
@@ -216,21 +222,24 @@ export function buildContext(t, acc, raw) {
   out.pallets = pallets.map((p) => {
     const perStep = {};
     let qty = 0;
+    let pending = 0;
+    let pendingQty = 0;
     for (const l of teamLogs) {
       if (l.pallet_id !== p.pallet_id) continue;
       perStep[l.mo_route_id] = (perStep[l.mo_route_id] || 0) + num(l.qty);
       qty += num(l.qty);
+      if (logState(l) === 'pending') { pending++; pendingQty += num(l.qty); }
     }
     const f = flowById.get(p.pallet_id);
     return {
       id: p.pallet_id, no: p.pallet_no, lot_go: p.lot_go, lot_dau: p.lot_dau,
       status: p.status || '', closed: isClosed(p.status), note: p.note,
-      created_by: p.created_by, created_at: p.created_at, perStep, qty,
+      created_by: p.created_by, created_at: p.created_at, perStep, qty, pending, pendingQty,
       state: f?.state || 'done', returned: !!f?.returned, qtyOut: f?.qtyOut || 0, exitStage: f?.exitStage || '',
       dest: f?.dest || null, from: f?.from || '', qtyIn: f?.qtyIn || 0,
       delivered_at: f?.delivered_at || '', received_at: f?.received_at || '',
-      canDeliver: !!f && out.canLead && f.state === 'open' && !!f.dest && f.qtyOut > 0,
-      canFinish: !!f && (out.canLead || out.canWrite) && f.state === 'open' && !f.dest,
+      canDeliver: !!f && out.canLead && f.state === 'open' && !!f.dest && f.qtyOut > 0 && !pending,
+      canFinish: !!f && (out.canLead || out.canWrite) && f.state === 'open' && !f.dest && !pending,
     };
   }).sort((a, b) => Number(a.closed) - Number(b.closed) || (parseStamp(b.created_at) > parseStamp(a.created_at) ? 1 : -1));
 
@@ -259,25 +268,43 @@ export function buildContext(t, acc, raw) {
     .filter((f) => f.state === 'waiting' && f.dest && ids.has(f.dest.stepId))
     .map((f) => ({ ...palletBrief(f), canReceive: canLead(acc, f.dest.team) }));
 
-  const cancelled = new Set(teamLogs
-    .filter((l) => String(l.note).startsWith(CANCEL_PREFIX))
-    .map((l) => String(l.note).slice(CANCEL_PREFIX.length).split(/\s/)[0]));
-  const today = vnNow().iso;
-  out.logs = teamLogs.slice(-30).reverse().map((l) => {
-    const reversal = String(l.note).startsWith(CANCEL_PREFIX);
-    const transfer = isTransferNote(l.note);
-    const mine = String(l.created_by).toLowerCase() === acc.email;
-    return {
-      id: l.log_id, pallet_id: l.pallet_id, pallet_no: palletNo.get(l.pallet_id) || '',
-      step: l.mo_route_id, stage: stageOf.get(l.mo_route_id) || '',
-      date: l.work_date, qty: num(l.qty), ng: num(l.qty_ng), worker: l.worker, note: l.note,
-      by: l.created_by, at: l.created_at,
-      reversal, transfer, cancelled: cancelled.has(l.log_id),
-      canCancel: out.canWrite && !reversal && !transfer && !cancelled.has(l.log_id) && !!l.log_id
-        && (acc.admin || (mine && parseDay(l.created_at) === today)),
-    };
+  const cancelled = cancelledIds(teamLogs);
+  // Dòng chờ xác nhận luôn hiện đủ (để thống kê sửa / tổ trưởng xác nhận), cộng 30 dòng gần nhất
+  const recent = new Set(teamLogsAll.slice(-30));
+  const shown = teamLogsAll.filter((l) => recent.has(l) || logState(l) === 'pending');
+  out.pendingCount = teamLogs.filter((l) => logState(l) === 'pending').length;
+  out.logs = shown.reverse().map((l) => {
+    const view = logView(l, acc, team, cancelled);
+    return { ...view, pallet_no: palletNo.get(l.pallet_id) || '', stage: stageOf.get(l.mo_route_id) || '' };
   });
   return out;
+}
+
+/** log_id đã bị huỷ bằng dòng âm kiểu cũ ("HUỶ <log_id> – …"). */
+export function cancelledIds(rows) {
+  return new Set(rows
+    .filter((l) => String(l.note).startsWith(CANCEL_PREFIX))
+    .map((l) => String(l.note).slice(CANCEL_PREFIX.length).split(/\s/)[0]));
+}
+
+/** 1 dòng Pallet Log cho giao diện: trạng thái xác nhận / duyệt + quyền sửa, xoá, xác nhận. */
+export function logView(l, acc, team, cancelled = new Set()) {
+  const reversal = String(l.note).startsWith(CANCEL_PREFIX);
+  const transfer = isTransferNote(l.note);
+  const state = logState(l);
+  const fixed = reversal || transfer || cancelled.has(l.log_id) || !l.log_id; // dòng hệ thống / đã huỷ kiểu cũ
+  const editable = !fixed && canEditLog(acc, team, state);
+  return {
+    id: l.log_id, pallet_id: l.pallet_id, step: l.mo_route_id,
+    date: l.work_date, qty: num(l.qty), ng: num(l.qty_ng), worker: l.worker, note: l.note,
+    by: l.created_by, at: l.created_at, state, status: l.status || '',
+    confirmed_by: l.confirmed_by || '', confirmed_at: l.confirmed_at || '',
+    approved_by: l.approved_by || '', approved_at: l.approved_at || '',
+    updated_by: l.updated_by || '', updated_at: l.updated_at || '', edit_note: l.edit_note || '', review_note: l.review_note || '',
+    reversal, transfer, cancelled: cancelled.has(l.log_id),
+    canEdit: editable, canDelete: editable,
+    canConfirm: state === 'pending' && !fixed && canLead(acc, team),
+  };
 }
 
 const parseStamp = (s) => {

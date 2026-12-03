@@ -1,7 +1,9 @@
 // Đăng nhập Google (ID token từ Google Identity Services) + cookie phiên ký HMAC.
 import crypto from 'node:crypto';
-import { HttpError, env } from './util.js';
+import { HttpError, env, isTrue } from './util.js';
 import { load, accessOf } from './data.js';
+import { factoriesOf, pickFactory, scope, withDeps } from './factory.js';
+import { maintenanceState, assertOpen } from './maintenance.js';
 
 const COOKIE = 'tk_sess';
 const SESSION_HOURS = Number(env('SESSION_HOURS')) || 12;
@@ -101,12 +103,31 @@ export function sessionOf(req) {
 /**
  * Bắt buộc đăng nhập + còn hiệu lực trong tab Users (kiểm lại mỗi request,
  * nên khoá tài khoản trong Sheet có tác dụng sau tối đa ~1 phút).
+ * Đang bảo trì → 503 cho mọi người trừ kỹ thuật / quản trị.
  */
 export async function requireUser(req, extraTables = [], fresh = []) {
   const s = sessionOf(req);
   if (!s) throw new HttpError(401, 'Chưa đăng nhập');
-  const t = await load(['users', 'to', 'works', ...extraTables], fresh);
-  const acc = accessOf(s.email, t);
+  const [raw, maint] = await Promise.all([load(withDeps(['users', 'to', 'works', ...extraTables]), fresh), maintenanceState()]);
+  const acc = accessIn(req, s.email, raw);
+  assertOpen(acc, maint);
   if (!acc) throw new HttpError(403, 'Tài khoản chưa được cấp quyền hoặc đã bị khoá trong tab Users');
-  return { acc: { ...acc, picture: s.picture }, t };
+  return { acc: { ...acc, picture: s.picture }, t: scope(raw, acc.factory), raw };
+}
+
+/**
+ * Quyền của email tại nhà máy đang chọn (header X-Factory). Mỗi nhà máy có danh sách phân quyền riêng
+ * (dòng Users / To theo cột factory). null = không vào được nhà máy nào.
+ */
+export function accessIn(req, email, raw) {
+  const factories = factoriesOf(email, raw.users, isTrue);
+  if (!factories.length) return null;
+  const factory = pickFactory(req, factories);
+  const acc = accessOf(email, scope(raw, factory));
+  return acc ? { ...acc, factory, factories } : null;
+}
+
+/** Đọc lại bảng (sau khi ghi) và thu hẹp theo nhà máy của người dùng. */
+export async function loadScoped(acc, names, fresh = []) {
+  return scope(await load(withDeps(['users', 'to', 'works', ...names]), fresh), acc.factory);
 }

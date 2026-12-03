@@ -30,16 +30,18 @@ App cũng nhận dạng ngắn `LSX-02-1626-03-W003-TC` và mã công đoạn `m
 
 | Tab | Đọc | Ghi |
 |---|---|---|
-| MO Routing, MO, MO Detail, Product, BOM Wood, Works List | ✔ | – |
-| Users, To | ✔ (phân quyền) | – |
+| MO Routing, MO, MO Detail, Product, BOM Wood, Works List | ✔ | – (chỉ thêm cột tiêu đề `nha_may` lúc deploy) |
+| Users, To | ✔ (phân quyền) | – (chỉ thêm cột tiêu đề `nha_may` lúc deploy) |
 | Pallet | ✔ | Thêm pallet mới; giao → `status = Chờ nhận`, `closed_at`, `closed_by`; nhận → `Đã nhận`, `received_at`, `received_by` + pallet mới tại tổ nhận (`from_pallet_id`, `qty_in`); trả lại → `Trả lại` + lý do trong `note` |
 | Transfer | ✔ | 1 dòng mỗi lần chuyển LSX: `transfer_id, from_part_ref, to_part_ref, bom_line_id, up_to_step, qty, reason, created_by, created_at` |
-| Pallet Log | ✔ | 1 dòng / công đoạn / lần lưu: `log_id, pallet_id, mo_route_id, work_date (dd/mm/yyyy), worker, qty, [qty_ng], note, created_by, created_at` |
+| Pallet Log | ✔ | 1 dòng / công đoạn / lần lưu: `log_id, pallet_id, mo_route_id, work_date (dd/mm/yyyy), worker, qty, [qty_ng], note, created_by, created_at` + cột luồng xác nhận: `nha_may, status, confirmed_by, confirmed_at, approved_by, approved_at, updated_by, updated_at, edit_note, review_note` (app tự thêm) |
+| Pallet Log History | ✔ | App tự tạo. 1 dòng mỗi lần sửa / xoá dòng Pallet Log: `hist_id, log_id, action, status_before, changes (cũ → mới), reason, by, at` |
+| Maintenance | ✔ | App tự tạo khi bật bảo trì lần đầu. Dòng 2: `on, until, note, updated_by, updated_at` |
 | Scan | – | 1 dòng mỗi lần quét: `scan_id, mo_route_id, scanned_by, scanned_at` |
 
 - App ghi theo **tên cột ở dòng tiêu đề**, nên thêm hay đổi thứ tự cột không làm lệch dữ liệu. Muốn ghi hàng NG thì thêm cột `qty_ng` vào Pallet Log, ô nhập NG sẽ tự hiện.
 - Số đã làm của mỗi công đoạn = max(`MO Routing.qty_done`, tổng `Pallet Log.qty`), cùng quy tắc với báo cáo sản lượng của app cũ. App **không sửa** MO Routing.
-- **Huỷ** một dòng nhập sai: app không xoá dòng đó mà ghi thêm 1 dòng âm (`note = "HUỶ <log_id> – tên"`), cùng ngày làm, nên lịch sử vẫn còn và báo cáo tự trừ đúng.
+- **Sửa / xoá** dòng nhập: sửa thẳng trên dòng đó; xoá = đổi `status = Đã xoá` (không xoá dòng). Mỗi lần sửa / xoá ghi 1 dòng vào **Pallet Log History**. Dữ liệu cũ dạng "dòng âm HUỶ" được script deploy chuyển thành *Đã xoá*.
 - Chữ người dùng nhập (số pallet, lô, ghi chú…) được ghi dạng text, nên không bị Sheet tự đổi thành ngày hay chạy thành công thức.
 
 ## Phân quyền
@@ -47,11 +49,12 @@ App cũng nhận dạng ngắn `LSX-02-1626-03-W003-TC` và mã công đoạn `m
 1. **Đăng nhập Google**: email phải có trong tab **Users** với `active = TRUE`. Nếu đặt `ALLOWED_DOMAIN` thì chỉ nhận email thuộc tên miền đó.
 2. **Quyền theo tổ** (tab **To**, nhiều email cách nhau dấu phẩy):
    - **Thống kê** = `thong_ke_emails` (hoặc cột tuỳ chọn `Users.teams`, VD `SC, TC`): nhập sản lượng, chuyển LSX.
-   - **Tổ trưởng** = `manager_email` (`Users.role = Tổ trưởng`): quét chỉ xem thông tin (không có khung nhập), **Giao** pallet của tổ mình, **Nhận / Trả lại** pallet giao tới tổ mình.
+   - **Tổ trưởng** = `manager_email` (`Users.role = Tổ trưởng`; ghi nhiều email cách dấu phẩy cho cả **tổ phó**): **xác nhận SL** của tổ, quét chỉ xem thông tin (không có khung nhập), **Giao** pallet của tổ mình, **Nhận / Trả lại** pallet giao tới tổ mình.
    - `role` bắt đầu bằng *Admin, Quản trị, Kỹ thuật, Quản đốc, Quản lý, Giám đốc*: mọi quyền ở mọi tổ (giao/nhận thay khi tổ trưởng vắng, mở lại pallet, huỷ dòng của người khác).
    - `role = Xem`: chỉ xem.
 3. Khoá người dùng bằng cách đặt `active = FALSE`, có tác dụng sau tối đa khoảng 1 phút.
-4. Người nhập được tự huỷ dòng của mình **trong ngày**. Quá ngày thì quản lý huỷ.
+4. **Sửa / xoá SL**: thống kê sửa, xoá được khi dòng còn *Chờ xác nhận*. Tổ trưởng đã xác nhận (hoặc đã duyệt) thì **chỉ kỹ thuật** sửa / xoá được, bắt buộc ghi lý do.
+   **Duyệt SL** (chuyển sang OEE): kỹ thuật **hoặc** quản đốc. Kỹ thuật = role bắt đầu *Admin, Quản trị, Kỹ thuật*; duyệt = thêm *Quản đốc*.
 5. Ngày làm không được ở tương lai. Người không phải quản lý chỉ được nhập lùi tối đa `MAX_BACKDATE_DAYS` ngày (mặc định 7).
 
 ## Giao nhận, Trên chuyền, Sản lượng, Chuyển LSX
@@ -90,6 +93,53 @@ Tab dưới đáy: **Quét · Việc · Trên chuyền · Sản lượng · Thê
   2 cách xem: **Theo LSX / SP** (nhóm LSX → dòng SP, sắp theo hạn giao, lọc LSX) và **Cần dí theo tổ** (mỗi tổ: chi tiết/cụm phải đẩy, bao nhiêu, cho cụm/SP nào).
 - **Chuyển LSX** (thống kê/quản lý): chỉ chi tiết, chỉ giữa 2 LSX cùng `bom_line_id`, SL ≤ số đã ghi ở mọi công đoạn chuyển.
   Ghi tab Transfer + cặp dòng Pallet Log −SL / +SL (`note = "CHUYỂN <id> …"`), không tính vào sản lượng ngày, không huỷ được – hoàn tác bằng chuyển ngược lại.
+## Xác nhận & duyệt sản lượng (→ OEE)
+
+`Pallet Log.status`: **Chờ xác nhận** → **Đã xác nhận** → **Đã duyệt**; xoá = **Đã xoá**.
+
+1. **Thống kê nhập** → *Chờ xác nhận*: **chưa tính** vào sản lượng, chưa giao / đóng pallet được. Thống kê sửa, xoá tự do.
+2. **Tổ trưởng / tổ phó xác nhận** (tab Việc, hoặc màn chi tiết sau khi quét) → *Đã xác nhận*: tính sản lượng. Người vừa là thống kê vừa là tổ trưởng
+   được tự xác nhận nhưng vẫn phải làm 2 thao tác riêng. Sai thì **Trả về** kèm lý do (`review_note`).
+3. **Kỹ thuật / quản đốc duyệt TỔNG THEO NGÀY** (màn *Duyệt sản lượng → OEE*): mỗi ngày 1 bảng theo tổ (số dòng, SL tính tổ, m³) → **Duyệt tổng ngày**.
+   Tổng sai → *Mở các dòng*: kỹ thuật sửa trực tiếp (có lý do, lưu lịch sử) hoặc trả về thống kê. Có người sửa thêm trong lúc đang xem → báo lệch số, phải tải lại.
+4. **OEE đọc thẳng tab Pallet Log**: lấy dòng `status = Đã duyệt`, lọc nhà máy theo `nha_may`, **bỏ qua** dòng có `note` bắt đầu bằng `CHUYỂN` (chuyển LSX, không phải sản lượng).
+
+Dòng có `status` trống (dữ liệu trước bản này) được tính như cũ cho tới khi script deploy chuyển đổi.
+
+## NS1 / NS2
+
+Chung 1 Sheet, phân biệt bằng cột **`nha_may`** (không dùng cột `MO.factory` có sẵn – cột đó do nơi khác ghi và đang sai).
+
+- `MO.nha_may` quyết định nhà máy của LSX → MO Detail, MO Routing, Pallet, Pallet Log, Transfer theo LSX. Ô trống = **NS1**.
+- **Phân quyền riêng từng nhà máy**: `Users.nha_may` / `To.nha_may`. 1 người có thể có nhiều dòng Users (mỗi dòng 1 nhà máy, vai trò khác nhau)
+  hoặc 1 dòng ghi `NS1, NS2`. Tab To có dòng riêng cho tổ của từng nhà máy. Ô trống = NS1.
+- `Works List.nha_may` trống = công đoạn dùng chung mọi nhà máy.
+- Trong app: nút **NS1 / NS2** góc trên để đổi nhà máy (chỉ hiện nhà máy được phân quyền). Bắt đầu nhập NS2: điền `NS2` vào các dòng MO, Users, To của NS2.
+
+## Chế độ bảo trì
+
+Kỹ thuật vào **Thêm → Chế độ bảo trì**, nhập **giờ dự kiến kết thúc** (bắt buộc) + ghi chú → **Bật bảo trì**.
+
+- Mọi request của người khác bị chặn (HTTP 503) → app hiện **trang bảo trì** với giờ dự kiến, thời gian còn lại, ghi chú; tự kiểm tra lại mỗi 30 giây.
+  Kỹ thuật / quản trị vẫn dùng bình thường (có thanh nhắc "Đang bảo trì"). Có hiệu lực ≤ 15 giây.
+- Người đang nhập dở: trang bảo trì phủ lên trên, không xoá màn hình; thao tác bị chặn được báo **chưa lưu** → hết bảo trì kiểm tra rồi lưu lại.
+- **Không tự tắt** khi quá giờ (trang báo "đã quá giờ dự kiến") – kỹ thuật bấm **Tắt bảo trì**.
+- Dự phòng khi Google Sheet hỏng: biến môi trường `MAINTENANCE=1` (+ `MAINTENANCE_UNTIL` dạng ISO, `MAINTENANCE_NOTE`) rồi redeploy; tắt = xoá biến, redeploy.
+
+## Script chạy 1 lần khi deploy bản "xác nhận / duyệt + NS1/NS2"
+
+`package.json → "vercel-build": "node scripts/deploy-once.mjs"`: Vercel chạy lúc build **Production** (preview bỏ qua), trước khi bản mới nhận request.
+
+1. Thêm cột tiêu đề `nha_may` vào MO, Users, To, Works List (ô để trống = như cũ).
+2. Thêm 10 cột trạng thái vào Pallet Log, tạo tab Pallet Log History.
+3. Chuyển đổi dòng Pallet Log cũ: dòng thường → *Đã xác nhận* (`confirmed_by = Dữ liệu cũ`, chờ duyệt theo ngày); cặp huỷ kiểu cũ → *Đã xoá*; chuyển LSX → *Đã duyệt*; điền `nha_may`.
+
+Chạy lại an toàn. Lỗi (thiếu khoá, mạng) chỉ ghi cảnh báo vào build log, không chặn deploy → khi đó kỹ thuật vào **Thêm → Chuyển đổi dữ liệu cũ**,
+hoặc chạy tay `node scripts/deploy-once.mjs` (chạy thử) / `--apply` (ghi). Xem kết quả trong build log trên Vercel, dòng `[deploy-once]`.
+
+> **Lần deploy sau: xoá** `scripts/deploy-once.mjs`, dòng `vercel-build` trong package.json, `test/deploy-once.test.js`;
+> có thể xoá luôn phần dự phòng `api/migrate.js`, `api/_lib/migrate.js`, `migrateCard()` (public/views.js) và test chuyển đổi trong `test/factory.test.js`.
+
 ## Triển khai (làm theo đúng thứ tự)
 
 Vì sao phải theo thứ tự này: OAuth Client ID (bước 3) cần biết địa chỉ app, mà địa chỉ app chỉ có sau khi tạo project trên Vercel (bước 2).
@@ -176,6 +226,10 @@ Vẫn trong project `ThongKeNS`:
 | `SHEET_ID` | Sheet Data NSCN |
 | `SESSION_HOURS` | 12 (giờ phải đăng nhập lại) |
 | `MAX_BACKDATE_DAYS` | 7 (số ngày được nhập lùi) |
+| `FACTORIES` | `NS1,NS2` |
+| `DEFAULT_FACTORY` | nhà máy đầu tiên (NS1) – nhà máy của ô `nha_may` trống |
+| `FACTORY_COLUMN` | `nha_may` (tên cột nhà máy) |
+| `MAINTENANCE`, `MAINTENANCE_UNTIL`, `MAINTENANCE_NOTE` | trống – bảo trì dự phòng khi Sheet hỏng (xem *Chế độ bảo trì*) |
 
 ## Cấu trúc
 
@@ -185,9 +239,14 @@ public/                 giao diện (HTML/CSS/JS thuần)
 api/
   auth.js               GET: phiên hiện tại · POST: đăng nhập Google · DELETE: đăng xuất
   scan.js               GET ?code=…: thông tin + công đoạn của tổ + pallet + nhật ký
-  output.js             POST: nhập sản lượng (add) / huỷ dòng (cancel)
+  output.js             POST: nhập sản lượng (add) / sửa (edit) / xoá (delete)
+  review.js             GET/POST: xác nhận (tổ trưởng), duyệt tổng ngày (kỹ thuật / quản đốc), trả về
+  maintenance.js        GET: trạng thái bảo trì (công khai) · POST: bật / tắt (kỹ thuật)
+  migrate.js            chuyển đổi dữ liệu cũ (dự phòng cho script deploy – xoá lần deploy sau)
   pallet.js             POST: đóng / mở lại pallet
-  _lib/                 google.js (Sheets API), data.js (cache + quyền), session.js, domain.js, util.js
+  _lib/                 google.js (Sheets API), data.js (cache + quyền), session.js, domain.js, util.js,
+                        factory.js (NS1/NS2), review.js, maintenance.js, migrate.js
+scripts/deploy-once.mjs chạy 1 lần lúc build Production (xem trên)
 test/                   test tích hợp với Google giả lập
 ```
 
