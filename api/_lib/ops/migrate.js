@@ -2,9 +2,9 @@
 // GET  /api/migrate            → chạy thử: số dòng sẽ đổi (không ghi)
 // POST /api/migrate { apply: true, expect } → ghi; expect = số dòng thấy ở bước chạy thử (lệch → 409, chạy thử lại)
 // Chỉ kỹ thuật (hoặc quản trị). Dự phòng cho scripts/deploy-once.mjs (tự chạy khi build Production) – xoá cùng script đó ở lần deploy sau.
-import { handler, send, readBody, HttpError } from './_lib/util.js';
-import { requireUser } from './_lib/session.js';
-import { planLegacy, applyLegacy } from './_lib/migrate.js';
+import { handler, send, readBody, HttpError } from '../util.js';
+import { requireUser } from '../session.js';
+import { planLegacy, applyLegacy } from '../migrate.js';
 
 async function guard(req) {
   const { acc } = await requireUser(req);

@@ -138,7 +138,10 @@ Chạy lại an toàn. Lỗi (thiếu khoá, mạng) chỉ ghi cảnh báo vào 
 hoặc chạy tay `node scripts/deploy-once.mjs` (chạy thử) / `--apply` (ghi). Xem kết quả trong build log trên Vercel, dòng `[deploy-once]`.
 
 > **Lần deploy sau: xoá** `scripts/deploy-once.mjs`, dòng `vercel-build` trong package.json, `test/deploy-once.test.js`;
-> có thể xoá luôn phần dự phòng `api/migrate.js`, `api/_lib/migrate.js`, `migrateCard()` (public/views.js) và test chuyển đổi trong `test/factory.test.js`.
+> có thể xoá luôn phần dự phòng `api/_lib/ops/migrate.js` (+ op `migrate` trong `api/admin.js`, `vercel.json`, `test/limits.test.js`), `api/_lib/migrate.js`, `migrateCard()` (public/views.js) và test chuyển đổi trong `test/factory.test.js`.
+
+> **Giới hạn Vercel Hobby: tối đa 12 serverless function / deploy** (mỗi file `api/*.js` = 1 function; vượt là deploy lỗi `exceeded_serverless_functions_per_deployment`).
+> Hiện đang dùng đủ 12. Thêm API mới → thêm thao tác vào `api/admin.js` + rewrite trong `vercel.json`, không tạo file mới trong `api/`. `test/limits.test.js` chặn trước khi deploy.
 
 ## Triển khai (làm theo đúng thứ tự)
 
@@ -241,8 +244,9 @@ api/
   scan.js               GET ?code=…: thông tin + công đoạn của tổ + pallet + nhật ký
   output.js             POST: nhập sản lượng (add) / sửa (edit) / xoá (delete)
   review.js             GET/POST: xác nhận (tổ trưởng), duyệt tổng ngày (kỹ thuật / quản đốc), trả về
-  maintenance.js        GET: trạng thái bảo trì (công khai) · POST: bật / tắt (kỹ thuật)
-  migrate.js            chuyển đổi dữ liệu cũ (dự phòng cho script deploy – xoá lần deploy sau)
+  admin.js              gộp các API ít dùng (rewrite giữ đường dẫn cũ, xem vercel.json):
+                        /api/health (kiểm tra cấu hình), /api/maintenance (GET trạng thái bảo trì – công khai, POST bật/tắt – kỹ thuật),
+                        /api/migrate (chuyển đổi dữ liệu cũ – xoá lần deploy sau); mã ở api/_lib/ops/
   pallet.js             POST: đóng / mở lại pallet
   _lib/                 google.js (Sheets API), data.js (cache + quyền), session.js, domain.js, util.js,
                         factory.js (NS1/NS2), review.js, maintenance.js, migrate.js

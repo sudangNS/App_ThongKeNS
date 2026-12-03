@@ -2,13 +2,19 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { SHEETS, P, installFakeFetch, setupEnv, idToken } from './fake-google.js';
+// health / maintenance / migrate chạy chung function api/admin.js (giới hạn 12 function của Vercel Hobby)
+const viaAdmin = (op) => async (req, res) => {
+  const admin = (await import('../api/admin.js')).default;
+  const q = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+  return admin({ ...req, url: `/api/${op}${q}` }, res);
+};
 
 let h;
 before(async () => {
   installFakeFetch();
   setupEnv();
   h = {};
-  for (const n of ['auth', 'scan', 'maintenance', 'health']) h[n] = (await import(`../api/${n}.js`)).default;
+  for (const n of ['auth', 'scan', 'maintenance', 'health']) h[n] = (['migrate', 'maintenance', 'health'].includes(n) ? viaAdmin(n) : (await import(`../api/${n}.js`)).default);
 });
 async function call(name, { method = 'GET', url = '/', body, cookie } = {}) {
   const req = { method, url, headers: { host: 'app.test', origin: 'https://app.test', cookie: cookie || '' }, body };

@@ -2,6 +2,12 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { SHEETS, P, installFakeFetch, setupEnv, idToken } from './fake-google.js';
+// health / maintenance / migrate chạy chung function api/admin.js (giới hạn 12 function của Vercel Hobby)
+const viaAdmin = (op) => async (req, res) => {
+  const admin = (await import('../api/admin.js')).default;
+  const q = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+  return admin({ ...req, url: `/api/${op}${q}` }, res);
+};
 
 /* ---------- Dữ liệu: LSX-02-1626 thuộc NS1 (ô nha_may trống), LSX-09-0001 thuộc NS2.
    Cột MO.factory cũ (ghi sai) bị bỏ qua: LSX-09-0001 ghi factory = NS1 nhưng nha_may = NS2 → NS2. ---------- */
@@ -35,7 +41,7 @@ before(async () => {
   installFakeFetch();
   setupEnv();
   h = {};
-  for (const n of ['auth', 'scan', 'output', 'review', 'migrate', 'report']) h[n] = (await import(`../api/${n}.js`)).default;
+  for (const n of ['auth', 'scan', 'output', 'review', 'migrate', 'report']) h[n] = (['migrate', 'maintenance', 'health'].includes(n) ? viaAdmin(n) : (await import(`../api/${n}.js`)).default);
 });
 async function call(name, { method = 'GET', url = '/', body, cookie, factory } = {}) {
   const headers = { host: 'app.test', origin: 'https://app.test', cookie: cookie || '' };

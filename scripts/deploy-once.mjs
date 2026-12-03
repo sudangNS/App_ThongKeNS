@@ -1,7 +1,7 @@
 // ==========================================================================================
 //  SCRIPT CHẠY 1 LẦN cho bản cập nhật "xác nhận / duyệt sản lượng + NS1/NS2".
 //  ⚠ XOÁ Ở LẦN DEPLOY SAU: xoá file này + dòng "vercel-build" trong package.json
-//    (cùng lúc có thể xoá api/migrate.js, api/_lib/migrate.js, thẻ "Chuyển đổi dữ liệu cũ" – migrateCard() trong public/views.js).
+//    (cùng lúc có thể xoá api/_lib/ops/migrate.js + op "migrate" trong api/admin.js / vercel.json, api/_lib/migrate.js, thẻ "Chuyển đổi dữ liệu cũ" – migrateCard() trong public/views.js).
 // ------------------------------------------------------------------------------------------
 //  Vercel tự chạy khi build (package.json → "vercel-build"), CHỈ ở bản Production; preview bỏ qua.
 //  Chạy lúc build = trước khi bản mới nhận request → không tranh chấp ghi với app đang chạy.
@@ -20,6 +20,7 @@
 // ==========================================================================================
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,6 +86,10 @@ async function main() {
     console.log(`[deploy-once] Bỏ qua (môi trường ${process.env.VERCEL_ENV || '?'} – chỉ chạy ở Production).`);
     return;
   }
+  // Vercel gọi "vercel-build" 1 lần cho MỖI function (12 lần / build) → chỉ chạy lần đầu, tránh bị Google giới hạn tần suất.
+  const mark = path.join(os.tmpdir(), `deploy-once-${process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'local'}.done`);
+  if (onVercel && fs.existsSync(mark)) return;
+  if (onVercel) fs.writeFileSync(mark, new Date().toISOString());
   try {
     print(await deployOnce({ apply: onVercel || process.argv.includes('--apply') }));
   } catch (e) {

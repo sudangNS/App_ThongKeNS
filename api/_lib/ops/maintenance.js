@@ -1,9 +1,9 @@
 // Chế độ bảo trì (xem api/_lib/maintenance.js).
 // GET  /api/maintenance → { maintenance } – không cần đăng nhập (trang bảo trì hỏi định kỳ xem đã mở lại chưa)
 // POST /api/maintenance { on: true, until, note } | { on: false } → chỉ kỹ thuật
-import { handler, send, readBody } from './_lib/util.js';
-import { requireUser, sessionOf } from './_lib/session.js';
-import { maintenanceState, maintView, setMaintenance } from './_lib/maintenance.js';
+import { handler, send, readBody } from '../util.js';
+import { requireUser, sessionOf } from '../session.js';
+import { maintenanceState, maintView, setMaintenance } from '../maintenance.js';
 
 export default handler({
   async GET(req, res) {

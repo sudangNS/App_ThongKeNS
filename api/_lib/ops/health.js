@@ -1,6 +1,6 @@
 // GET /api/health → kiểm tra cấu hình (chỉ trả có/không, không lộ giá trị) và quyền đọc Sheet.
-import { handler, send, env } from './_lib/util.js';
-import { load } from './_lib/data.js';
+import { handler, send, env } from '../util.js';
+import { load } from '../data.js';
 
 export default handler({
   async GET(req, res) {
