@@ -138,12 +138,30 @@ setInterval(() => { if (state.user && document.visibilityState === 'visible' && 
 
 const VIEWS = ['v-loading', 'v-login', 'v-scan', 'v-item', 'v-work', 'v-wip', 'v-report', 'v-log', 'v-more', 'v-transfer', 'v-sync', 'v-approve'];
 const TAB_OF = { 'v-scan': 'scan', 'v-item': 'scan', 'v-work': 'work', 'v-wip': 'wip', 'v-report': 'report', 'v-log': 'report', 'v-more': 'more', 'v-transfer': 'more', 'v-sync': 'wip', 'v-approve': 'work' };
+/** Hiện 1 màn hình. KHÔNG tự cuộn lên đầu: cuộn do điều hướng quyết định (route) – vẽ lại tại chỗ thì giữ nguyên vị trí. */
 function show(id) {
   if (id !== 'v-scan' && id !== 'v-item') stopCamera();
   if (id !== 'v-loading' && id !== 'v-login') state.booted = true;
   for (const v of VIEWS) $(`#${v}`).hidden = v !== id;
   $$('#tabbar [data-tab]').forEach((b) => b.setAttribute('aria-current', String(b.dataset.tab === TAB_OF[id])));
-  window.scrollTo(0, 0);
+}
+
+/**
+ * Đang tải dữ liệu cho `v`. Khi vẽ lại TẠI CHỖ (sau khi sửa / xác nhận / lọc…) màn hình đang có nội dung:
+ * giữ nội dung cũ (mờ đi) thay vì thay bằng vòng xoay → trang không bị co lại, không mất vị trí đang cuộn.
+ * Khi điều hướng sang trang khác (nav.busy) hoặc khung con: hiện vòng xoay như cũ.
+ */
+function loading(v) {
+  const keep = !nav.busy && VIEWS.includes(v.id) && !v.hidden && v.firstElementChild && !$('.spinner', v);
+  if (keep) { v.classList.add('refreshing'); v.setAttribute('aria-busy', 'true'); return; }
+  v.innerHTML = '<div class="center"><div class="spinner" aria-label="Đang tải"></div></div>';
+}
+// Nội dung mới đã vẽ xong → bỏ trạng thái mờ
+for (const id of VIEWS) {
+  new MutationObserver(() => {
+    const v = $(`#${id}`);
+    if (v.classList.contains('refreshing')) { v.classList.remove('refreshing'); v.removeAttribute('aria-busy'); }
+  }).observe($(`#${id}`), { childList: true });
 }
 
 let toastTimer;
@@ -187,6 +205,7 @@ async function showLogin(msg = '') {
   $('#btn-bell').hidden = true;
   document.body.classList.remove('has-tabs');
   show('v-login');
+  window.scrollTo(0, 0);
   $('#login-msg').textContent = msg;
   if (!state.clientId) { $('#login-msg').textContent = 'Máy chủ chưa cấu hình GOOGLE_CLIENT_ID'; return; }
   try {
@@ -232,32 +251,82 @@ async function logout() {
   try { await api('/api/auth', { method: 'DELETE' }); } catch { /* bỏ qua */ }
   try { google.accounts.id.disableAutoSelect(); } catch { /* bỏ qua */ }
   setUser(null);
-  history.replaceState(null, '', '/');
+  history.replaceState({ d: 0 }, '', '/');
   showLogin();
 }
 
-/* ---------------- Điều hướng ---------------- */
+/* ---------------- Điều hướng ----------------
+ * Mỗi màn hình là 1 mục trong lịch sử trình duyệt: history.state = { d: độ sâu trong app, y: vị trí cuộn }.
+ *  - Đi tới (navigate): lưu vị trí cuộn của trang đang xem rồi mới đẩy trang mới (trang mới bắt đầu ở đầu).
+ *  - Quay lại (nút "← Quay lại" trong app, nút Back của điện thoại / trình duyệt): về đúng trang trước
+ *    và cuộn tới đúng vị trí cũ. Chỉ khi mở thẳng link (không có trang trước trong app) mới về trang cha `fallback`.
+ *  - Vẽ lại tại chỗ (sau khi sửa / xác nhận / lọc) không đổi lịch sử, không cuộn. */
 
 const TABS = { scan: () => showScan(), work: () => showWork(), wip: () => showWip(), report: () => showReport(), log: () => showLog(), more: () => showMore(), transfer: () => showTransfer(), sync: () => showSync(), approve: () => showApprove() };
 
-function route() {
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; // app tự trả vị trí sau khi tải xong dữ liệu
+if (!Number.isInteger(history.state?.d)) history.replaceState({ ...(history.state || {}), d: 0 }, '');
+const nav = { busy: false, logScan: false };
+const navDepth = () => (Number.isInteger(history.state?.d) ? history.state.d : 0);
+function saveScroll() {
+  try { history.replaceState({ ...(history.state || {}), d: navDepth(), y: Math.round(window.scrollY) }, ''); } catch { /* bỏ qua */ }
+}
+let scrollTimer;
+window.addEventListener('scroll', () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => { if (state.user && !nav.busy) saveScroll(); }, 300);
+}, { passive: true });
+
+/** Vẽ màn hình theo URL hiện tại. y = vị trí cuộn cần trả lại (quay lại); không có = trang mới → lên đầu. */
+async function route(y = 0) {
   const q = new URLSearchParams(location.search);
   const code = q.get('code');
-  if (code) return openCode(code, false);
-  (TABS[q.get('tab')] || TABS.scan)();
+  const logScan = nav.logScan;
+  nav.logScan = false;
+  nav.busy = true;
+  try {
+    const p = code ? openCode(code, logScan) : (TABS[q.get('tab')] || TABS.scan)();
+    if (!y) window.scrollTo(0, 0);
+    await p;
+  } catch { /* lỗi đã hiện trong từng màn hình */ } finally { nav.busy = false; }
+  if (y) {
+    window.scrollTo(0, y);
+    requestAnimationFrame(() => window.scrollTo(0, y)); // sau khi trình duyệt dàn trang xong
+  }
 }
-function goTab(tab, extra = '') {
-  history.pushState(null, '', tab === 'scan' ? '/' : `/?tab=${tab}${extra}`);
-  route();
+
+/** Mở 1 trang mới trong app. replace = thay trang đang xem (đổi ngày…) thay vì thêm 1 bước "quay lại". */
+function navigate(url, { replace = false, logScan = false } = {}) {
+  const u = new URL(url, location.href);
+  if (u.pathname + u.search === location.pathname + location.search) replace = true; // bấm lại đúng trang đang xem
+  if (replace) history.replaceState({ d: navDepth() }, '', url);
+  else { saveScroll(); history.pushState({ d: navDepth() + 1 }, '', url); }
+  nav.logScan = logScan;
+  return route();
 }
-window.addEventListener('popstate', () => { if (state.user) route(); });
+const tabUrl = (tab, extra = '') => (tab === 'scan' ? '/' : `/?tab=${tab}${extra}`);
+function goTab(tab, extra = '', opts) { return navigate(tabUrl(tab, extra), opts); }
+
+/** Quay lại trang trước trong app (đúng vị trí cũ); không có trang trước → về trang cha. */
+function goBack(fallback = 'scan') {
+  if (navDepth() > 0) history.back();
+  else goTab(fallback, '', { replace: true });
+}
+
+window.addEventListener('popstate', (e) => {
+  for (const d of $$('dialog[open]')) d.close(); // Back khi đang mở hộp thoại → đóng hộp thoại
+  if (state.user) route(e.state?.y || 0);
+});
 document.addEventListener('click', (e) => {
-  const a = e.target.closest('[data-nav="home"]');
+  const a = e.target.closest('[data-nav]');
   if (!a) return;
   e.preventDefault();
   if (!state.user) return;
-  goTab('scan');
+  if (a.dataset.nav === 'back') goBack(a.dataset.fallback || 'scan');
+  else goTab('scan');
 });
+/** Nút "← Quay lại" đầu trang. fallback = trang cha khi không có trang trước. */
+const backBtn = (fallback, label = 'Quay lại') => `<button class="btn sm back-btn" type="button" data-nav="back" data-fallback="${esc(fallback)}">← ${esc(label)}</button>`;
 $$('#tabbar [data-tab]').forEach((b) => b.addEventListener('click', () => goTab(b.dataset.tab)));
 $('#btn-bell').addEventListener('click', () => goTab('work'));
 // Đổi nhà máy: dữ liệu, tổ và quyền theo danh sách phân quyền của nhà máy đó
@@ -293,8 +362,7 @@ setInterval(() => { if (document.visibilityState === 'visible') refreshBadge(); 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshBadge(); });
 
 function go(code, fromScan) {
-  history.pushState(null, '', `/?code=${encodeURIComponent(code)}`);
-  openCode(code, fromScan);
+  return navigate(`/?code=${encodeURIComponent(code)}`, { logScan: fromScan });
 }
 
 /** QR có thể là mã trần hoặc 1 đường link có ?code= */
@@ -390,7 +458,8 @@ async function openCode(code, logScan) {
   stopCamera();
   show('v-item');
   const v = $('#v-item');
-  v.innerHTML = '<div class="center"><div class="spinner"></div></div>';
+  if (!nav.busy && state.ctx?.code === code) loading(v); // tải lại đúng mã đang xem (sau khi xác nhận…) → giữ vị trí
+  else v.innerHTML = '<div class="center"><div class="spinner"></div></div>';
   try {
     const ctx = await api(`/api/scan?code=${encodeURIComponent(code)}${logScan ? '&log=1' : ''}`);
     state.ctx = ctx;
@@ -415,7 +484,7 @@ async function openCode(code, logScan) {
 
 function backBar(ctx) {
   return `<div class="sticky-head">
-    <button class="btn sm" data-nav="home">← Quét mã khác</button>
+    ${backBtn('scan')}
     ${ctx?.team ? `<span class="team-tag">${esc(ctx.team.name)}</span>` : ''}
     ${ctx ? `<span class="code grow">${esc(ctx.code)}</span>` : ''}
   </div>`;
@@ -1067,7 +1136,7 @@ async function confirmLogs(ids) {
   try {
     const r = await api('/api/auth');
     state.clientId = r.clientId;
-    if (r.user) { setUser(r.user); if (r.maintenance) applyMaint(r.maintenance); if (!r.maintenance?.on || r.user.tech) route(); else show('v-loading'); } else showLogin(r.error || '');
+    if (r.user) { setUser(r.user); if (r.maintenance) applyMaint(r.maintenance); if (!r.maintenance?.on || r.user.tech) route(history.state?.y || 0); /* tải lại trang → giữ vị trí */ else show('v-loading'); } else showLogin(r.error || '');
   } catch (e) {
     show('v-login');
     $('#login-msg').textContent = `Không kết nối được máy chủ: ${e.message}`;

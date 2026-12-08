@@ -44,9 +44,27 @@ export function reviewLists(acc, t, m, opts = {}) {
   const palletNo = new Map(t.pallet.rows.map((p) => [p.pallet_id, p.pallet_no]));
   const names = new Map(t.users.rows.map((u) => [String(u.email).trim().toLowerCase(), u.full_name || u.email]));
   const who = (e) => names.get(String(e || '').trim().toLowerCase()) || e || '';
+  // Tổng SL đã tính của công đoạn TRƯỚC dòng này (các dòng tính SL ghi trước nó trên Sheet) và SAU khi cộng dòng này.
+  const counted = new Map(); // mo_route_id → [[dòng Sheet, SL]]
+  for (const l of t.pallet_log.rows) {
+    const id = String(l.mo_route_id || '').trim();
+    if (!id) continue;
+    if (!counted.has(id)) counted.set(id, []);
+    counted.get(id).push([l._row, num(l.qty)]);
+  }
+  const totals = (l, s) => {
+    const list = counted.get(s.id) || [];
+    let before = 0;
+    let all = 0;
+    for (const [row, q] of list) { all += q; if (row < l._row) before += q; }
+    before += Math.max(0, s.qtyDone - all); // SL nhập tay ở cột qty_done của MO Routing (nếu nhiều hơn tổng Pallet Log)
+    return { before, after: before + num(l.qty) };
+  };
   const view = (l, s, st) => {
     const p = s.part;
+    const cum = p.level === 'CT' && p.parent?.level === 'CUM' ? p.parent : null;
     return {
+      cumName: cum?.name || '', required: s.required, ...totals(l, s),
       id: l.log_id, state: st, team: s.team, teamName: m.teamName(s.team),
       stage: s.stage, stepNo: s.no, count: !!s.count,
       partRef: p.ref, partName: p.name, level: p.level, moNo: p.moNo, lsxStt: p.lsxStt, product: p.product,

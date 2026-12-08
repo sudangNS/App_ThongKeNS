@@ -346,6 +346,16 @@ test('SL chờ xác nhận chưa tính sản lượng / chặn giao; tổ trư�
   assert.ok(d.teams.some((x) => x.team === 'SC'));
   assert.equal(ap.json.counts.approve, ap.json.days.length);
   assert.ok(ids.every((id) => ap.json.confirmed.some((x) => x.id === id)));
+  // Mở dòng: có tên chi tiết / SP / LSX, SL cần, tổng công đoạn trước và sau dòng này
+  for (const id of ids) {
+    const x = ap.json.confirmed.find((r) => r.id === id);
+    const st = ctx.teamSteps.find((s) => s.stage === x.stage);
+    assert.ok(x.partName && x.product !== undefined && x.moNo);
+    assert.equal(typeof x.cumName, 'string');
+    assert.equal(x.required, st.required);
+    assert.equal(x.after - x.before, x.qty);
+    assert.equal(x.before, st.done);              // dòng mới nhất: trước nó = SL đã tính lúc quét
+  }
   // Số dòng đang xem lệch với Sheet → 409, không duyệt
   assert.equal((await raw('review', { method: 'POST', cookie: admin, body: { action: 'approve_day', date: day, expect: d.lines - 1 } })).status, 409);
   const done = await raw('review', { method: 'POST', cookie: admin, body: { action: 'approve_day', date: day, expect: d.lines } });

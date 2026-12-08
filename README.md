@@ -101,7 +101,7 @@ Tab dưới đáy: **Quét · Việc · Trên chuyền · Sản lượng · Thê
 2. **Tổ trưởng / tổ phó xác nhận** (tab Việc, hoặc màn chi tiết sau khi quét) → *Đã xác nhận*: tính sản lượng. Người vừa là thống kê vừa là tổ trưởng
    được tự xác nhận nhưng vẫn phải làm 2 thao tác riêng. Sai thì **Trả về** kèm lý do (`review_note`).
 3. **Kỹ thuật / quản đốc duyệt TỔNG THEO NGÀY** (màn *Duyệt sản lượng → OEE*): mỗi ngày 1 bảng theo tổ (số dòng, SL tính tổ, m³) → **Duyệt tổng ngày**.
-   Tổng sai → *Mở các dòng*: kỹ thuật sửa trực tiếp (có lý do, lưu lịch sử) hoặc trả về thống kê. Có người sửa thêm trong lúc đang xem → báo lệch số, phải tải lại.
+   Tổng sai → *Mở các dòng*: mở trang riêng của ngày đó (mỗi dòng có chi tiết / cụm / SP / LSX, tổng công đoạn trước → sau dòng này, người nhập); kỹ thuật sửa trực tiếp (có lý do, lưu lịch sử) hoặc trả về thống kê. Có người sửa thêm trong lúc đang xem → báo lệch số, phải tải lại.
 4. **OEE đọc thẳng tab Pallet Log**: lấy dòng `status = Đã duyệt`, lọc nhà máy theo `nha_may`, **bỏ qua** dòng có `note` bắt đầu bằng `CHUYỂN` (chuyển LSX, không phải sản lượng).
 
 Dòng có `status` trống (dữ liệu trước bản này) được tính như cũ cho tới khi script deploy chuyển đổi.

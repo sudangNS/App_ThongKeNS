@@ -3,7 +3,6 @@
    Dùng chung tiện ích trong app.js ($, esc, fmt, api, ask, toast, show, goTab, …). */
 
 const fmt3 = (n) => (Number(n) || 0).toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-const loading = (v) => { v.innerHTML = '<div class="center"><div class="spinner" aria-label="Đang tải"></div></div>'; };
 const failBox = (e) => `<div class="card"><p class="msg">${esc(e.message)}</p></div>`;
 const levelName = { CT: 'chi tiết', CUM: 'cụm', SP: 'SP' };
 
@@ -221,48 +220,75 @@ async function showWork(data, rv) {
 
 /* ---------------- Duyệt sản lượng (kỹ thuật / quản đốc) → chuyển sang đo lường OEE ----------------
    Duyệt theo TỔNG NGÀY (tách theo tổ để đối chiếu), không duyệt từng dòng. Tổng sai → "Mở các dòng":
-   kỹ thuật sửa trực tiếp (bắt buộc lý do, ghi tab Pallet Log History); KT / QĐ trả về cho thống kê. */
+   mở TRANG RIÊNG của ngày đó (?tab=approve&date=…) – trang danh sách giữ nguyên, Quay lại về đúng chỗ cũ.
+   Kỹ thuật sửa trực tiếp (bắt buộc lý do, ghi tab Pallet Log History); KT / QĐ trả về cho thống kê. */
 
-const apvState = { open: '' };
+const apvState = { team: '' };
 
-function apvDay(d, rv) {
-  const open = apvState.open === d.date;
-  const lines = open ? rv.confirmed : [];
-  return `<section class="apv-day" data-day="${esc(d.date)}">
-    <header><b class="grow">${esc(fmtDate(d.date))}</b>
-      <span class="small muted">${fmt(d.lines)} dòng${d.edited ? ` · <span class="rv-edited">${fmt(d.edited)} dòng đã sửa</span>` : ''}</span></header>
-    <table class="apv-tbl">
+/** Bảng tổng 1 ngày, tách theo tổ. */
+function apvTable(d) {
+  return `<table class="apv-tbl">
       <thead><tr><th>Tổ</th><th>Dòng</th><th>SL tính tổ</th><th>m³</th></tr></thead>
       <tbody>${d.teams.map((x) => `<tr><td>${esc(x.teamName)}${x.edited ? ' <span class="rv-edited small">• sửa</span>' : ''}</td><td>${fmt(x.lines)}</td><td>${fmt(x.qtyCount)}</td><td>${fmt3(x.m3)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td>Tổng ngày</td><td>${fmt(d.lines)}</td><td>${fmt(d.qtyCount)}</td><td>${fmt3(d.m3)}</td></tr></tfoot>
-    </table>
+    </table>`;
+}
+
+function apvDay(d) {
+  return `<section class="apv-day" data-day="${esc(d.date)}">
+    <header><b class="grow">${esc(fmtDate(d.date))}</b>
+      <span class="small muted">${fmt(d.lines)} dòng${d.edited ? ` · <span class="rv-edited">${fmt(d.edited)} dòng đã sửa</span>` : ''}</span></header>
+    ${apvTable(d)}
     <div class="apv-foot">
-      <button class="btn primary" data-apv-ok="${esc(d.date)}" data-n="${d.lines}">Duyệt tổng ngày ${esc(fmtDate(d.date).slice(0, 5))}</button>
-      <button class="btn" data-apv-open="${esc(d.date)}">${open ? 'Đóng các dòng' : 'Tổng sai? Mở các dòng'}</button>
+      <button class="btn primary" data-apv-ok="${esc(d.date)}">Duyệt tổng ngày ${esc(fmtDate(d.date).slice(0, 5))}</button>
+      <button class="btn" data-apv-open="${esc(d.date)}">Tổng sai? Mở các dòng →</button>
     </div>
-    ${open ? `<div class="apv-lines">
-      <p class="small muted">${rv.canEdit ? 'Kỹ thuật: bấm <b>Sửa</b> để chỉnh trực tiếp (bắt buộc lý do, lưu lịch sử). ' : 'Chỉ kỹ thuật được sửa. '}<b>Trả về</b> → dòng quay lại “Chờ xác nhận” cho thống kê sửa.</p>
-      ${rvGroups(lines, (x) => x.team, (g) => `<b>${esc(g[0].teamName)}</b> <span class="small muted">· SL tính tổ ${fmt(sumCount(g))}</span>`, { reject: true, edit: rv.canEdit })}
-    </div>` : ''}
   </section>`;
+}
+
+/** 1 dòng SL khi mở ngày: đủ thông tin để đối chiếu phiếu – chi tiết / cụm / SP / LSX, tổng công đoạn trước → sau dòng này. */
+function apvLine(x, rv) {
+  const over = x.required && x.after > x.required;
+  const lvl = String(x.level || '').toUpperCase();
+  return `<li class="apv-line">
+    <div class="row gap">${lvTag(x.level)}<b class="grow">${esc(x.partName)}</b>
+      <span class="apv-q"><b>${fmt(x.qty)}</b>${x.ng ? ` <span class="small" style="color:var(--bad)">NG ${fmt(x.ng)}</span>` : ''}</span></div>
+    <dl class="apv-kv small">
+      ${lvl === 'CT' ? `<dt>Cụm</dt><dd>${x.cumName ? esc(x.cumName) : '<span class="muted">Chi tiết rời</span>'}</dd>` : ''}
+      ${lvl === 'SP' ? '' : `<dt>Sản phẩm</dt><dd>${esc(x.product || '–')}</dd>`}
+      <dt>Lệnh SX</dt><dd>${esc(x.moNo)}${x.lsxStt ? ` · dòng ${esc(x.lsxStt)}` : ''}</dd>
+      <dt>Công đoạn</dt><dd>${x.stepNo}. ${esc(x.stage)}${x.count ? ' <span class="badge">tính SL</span>' : ''} · Pallet ${esc(x.pallet || '–')}</dd>
+      <dt>Tổng CĐ</dt><dd class="apv-tot${over ? ' over' : ''}">trước <b>${fmt(x.before)}</b> → sau <b>${fmt(x.after)}</b>${x.required ? ` <span class="muted">/ cần ${fmt(x.required)}</span>` : ''}${over ? ' <span class="badge warn">vượt SL cần</span>' : ''}</dd>
+      <dt>Người nhập</dt><dd>${esc(x.by)} · ${esc(x.at)}${x.worker ? ` · CN: ${esc(x.worker)}` : ''}</dd>
+      ${x.confirmedBy ? `<dt>Xác nhận</dt><dd>${esc(x.confirmedBy)} · ${esc(x.confirmedAt)}</dd>` : ''}
+      ${x.note ? `<dt>Ghi chú</dt><dd>“${esc(x.note)}”</dd>` : ''}
+      ${x.updatedBy ? `<dt class="rv-edited">Đã sửa</dt><dd class="rv-edited">${esc(x.updatedBy)} · ${esc(x.updatedAt)}${x.editNote ? ` · ${esc(x.editNote)}` : ''}</dd>` : ''}
+    </dl>
+    <div class="row gap wrap apv-act">
+      <button class="btn sm" data-open="${esc(x.code)}">Mở chi tiết</button>
+      ${rv.canEdit ? `<button class="btn sm" data-rv-edit="${esc(x.id)}">Sửa</button>` : ''}
+      <button class="btn sm danger" data-reject="${esc(x.id)}">Trả về</button>
+    </div>
+  </li>`;
 }
 
 async function showApprove(rv) {
   show('v-approve');
   const v = $('#v-approve');
   if (!state.user?.approver) {
-    v.innerHTML = '<h1 class="page-title">Duyệt sản lượng</h1><div class="card"><p class="muted">Chỉ kỹ thuật hoặc quản đốc được duyệt sản lượng.</p></div>';
+    v.innerHTML = `<div class="page-head">${backBtn('work')}<h1 class="page-title grow">Duyệt sản lượng</h1></div><div class="card"><p class="muted">Chỉ kỹ thuật hoặc quản đốc được duyệt sản lượng.</p></div>`;
     return;
   }
+  const date = new URLSearchParams(location.search).get('date') || '';
   if (!rv) {
     loading(v);
-    try { rv = await api(`/api/review${apvState.open ? `?date=${apvState.open}` : ''}`); } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
+    try { rv = await api(`/api/review${date ? `?date=${encodeURIComponent(date)}` : ''}`); } catch (e) { if (e.status !== 401) v.innerHTML = failBox(e); return; }
   }
   setBadge(rv.counts || {});
+  if (date) return renderApproveDay(v, rv, date);
   const days = rv.days || [];
-  if (apvState.open && !days.some((d) => d.date === apvState.open)) apvState.open = '';
   const tot = days.reduce((a, d) => ({ lines: a.lines + d.lines, q: a.q + d.qtyCount, m3: a.m3 + d.m3 }), { lines: 0, q: 0, m3: 0 });
-  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Duyệt sản lượng · ${esc(state.user.factory || '')}</h1><button class="btn sm" id="apv-reload">Tải lại</button></div>
+  v.innerHTML = `<div class="page-head">${backBtn('work')}<h1 class="page-title grow">Duyệt sản lượng · ${esc(state.user.factory || '')}</h1><button class="btn sm" id="apv-reload">Tải lại</button></div>
     <p class="small muted">Số tổ trưởng đã xác nhận, tổng hợp theo ngày làm. <b>Duyệt</b> = xác nhận số liệu của ngày chuyển sang chương trình đo lường OEE.
       Tổng sai thì mở các dòng của ngày đó để kiểm tra${state.user.tech ? ' và sửa' : ''}.</p>
     <div class="tiles">
@@ -271,31 +297,55 @@ async function showApprove(rv) {
       <div class="tile"><b>${fmt(tot.q)}</b><span>SL tính tổ</span></div>
       <div class="tile"><b>${fmt3(tot.m3)}</b><span>m³</span></div>
     </div>
-    ${days.length ? days.map((d) => apvDay(d, rv)).join('') : '<div class="card"><p class="muted">Không có ngày nào chờ duyệt.</p></div>'}`;
+    ${days.length ? days.map(apvDay).join('') : '<div class="card"><p class="muted">Không có ngày nào chờ duyệt.</p></div>'}`;
   $('#apv-reload', v).addEventListener('click', () => showApprove());
-  $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
   $$('[data-apv-open]', v).forEach((b) => b.addEventListener('click', () => {
-    apvState.open = apvState.open === b.dataset.apvOpen ? '' : b.dataset.apvOpen;
-    showApprove();
+    apvState.team = '';
+    goTab('approve', `&date=${encodeURIComponent(b.dataset.apvOpen)}`);
   }));
-  $$('[data-apv-ok]', v).forEach((b) => b.addEventListener('click', async () => {
-    const d = days.find((x) => x.date === b.dataset.apvOk);
-    if (!await ask(`Duyệt tổng ngày ${fmtDate(d.date)}?`, `<p>${fmt(d.lines)} dòng · SL tính tổ <b>${fmt(d.qtyCount)}</b> · ${fmt3(d.m3)} m³</p>
-      <p class="small muted">Số liệu ngày này được chốt và chuyển sang đo lường OEE.</p>`, 'Duyệt')) return;
-    try {
-      const r = await api('/api/review', { method: 'POST', body: { action: 'approve_day', date: d.date, expect: d.lines } });
-      toast(r.message);
-      if (apvState.open === d.date) apvState.open = '';
-      showApprove(r);
-    } catch (e) {
-      if (e.status === 401) return;
-      toast(e.message, true);
-      if (e.status === 409) showApprove();
-    }
+  bindApproveDay(v, days, false);
+}
+
+/** Trang riêng của 1 ngày: tổng theo tổ + từng dòng (lọc theo tổ), sửa / trả về / duyệt ngay tại đây. */
+function renderApproveDay(v, rv, date) {
+  const d = (rv.days || []).find((x) => x.date === date);
+  const head = `<div class="page-head">${backBtn('approve', 'Danh sách ngày')}<h1 class="page-title grow">Ngày ${esc(fmtDate(date))}</h1><button class="btn sm" id="apv-reload">Tải lại</button></div>`;
+  if (!d) {
+    v.innerHTML = `${head}<div class="card"><p class="muted">Ngày ${esc(fmtDate(date))} không còn dòng nào chờ duyệt (đã duyệt hoặc đã trả về hết).</p></div>`;
+    $('#apv-reload', v).addEventListener('click', () => showApprove());
+    return;
+  }
+  const lines = rv.confirmed || [];
+  const groups = groupBy(lines, (x) => x.team);
+  if (apvState.team && !groups.some(([k]) => k === apvState.team)) apvState.team = '';
+  v.innerHTML = `${head}
+    <div class="card apv-day apv-one">
+      <header><b class="grow">Tổng ngày ${esc(fmtDate(d.date))}</b>
+        <span class="small muted">${fmt(d.lines)} dòng${d.edited ? ` · <span class="rv-edited">${fmt(d.edited)} dòng đã sửa</span>` : ''}</span></header>
+      ${apvTable(d)}
+      <div class="apv-foot"><button class="btn primary grow" data-apv-ok="${esc(d.date)}">Duyệt tổng ngày ${esc(fmtDate(d.date).slice(0, 5))}</button></div>
+    </div>
+    <p class="small muted">${rv.canEdit ? 'Kỹ thuật: bấm <b>Sửa</b> để chỉnh trực tiếp (bắt buộc lý do, lưu lịch sử). ' : 'Chỉ kỹ thuật được sửa. '}<b>Trả về</b> → dòng quay lại “Chờ xác nhận” cho thống kê sửa.
+      <b>Tổng CĐ</b> = SL đã tính của công đoạn đó (cả LSX) trước dòng này → sau khi cộng dòng này.</p>
+    ${groups.length > 1 ? `<div class="chips" role="group" aria-label="Lọc tổ">
+      <button class="fchip" data-apv-team="" aria-pressed="${!apvState.team}">Tất cả tổ <small>${lines.length}</small></button>
+      ${groups.map(([k, xs]) => `<button class="fchip" data-apv-team="${esc(k)}" aria-pressed="${apvState.team === k}">${esc(xs[0].teamName.replace(/^Tổ /, ''))} <small>${xs.length}</small></button>`).join('')}
+    </div>` : ''}
+    ${groups.map(([k, xs]) => `<section class="card apv-grp" data-apv-grp="${esc(k)}" ${apvState.team && apvState.team !== k ? 'hidden' : ''}>
+      <h2>${esc(xs[0].teamName)} <span class="small muted">· ${xs.length} dòng · SL tính tổ ${fmt(sumCount(xs))}</span></h2>
+      <ul class="list">${xs.map((x) => apvLine(x, rv)).join('')}</ul>
+    </section>`).join('') || '<div class="card"><p class="muted">Không có dòng nào.</p></div>'}`;
+  $('#apv-reload', v).addEventListener('click', () => showApprove());
+  // Lọc tổ: chỉ ẩn / hiện, không tải lại
+  $$('[data-apv-team]', v).forEach((b) => b.addEventListener('click', () => {
+    apvState.team = b.dataset.apvTeam;
+    $$('[data-apv-team]', v).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    $$('[data-apv-grp]', v).forEach((g) => { g.hidden = !!apvState.team && g.dataset.apvGrp !== apvState.team; });
   }));
-  bindReview(v, () => showApprove());
+  $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
+  bindReview(v, () => showApprove()); // Trả về → tải lại tại chỗ, giữ vị trí
   $$('[data-rv-edit]', v).forEach((b) => b.addEventListener('click', async () => {
-    const x = (rv.confirmed || []).find((r) => r.id === b.dataset.rvEdit);
+    const x = lines.find((r) => r.id === b.dataset.rvEdit);
     if (!x) return;
     const body = await editLogDialog(x, { hasNg: rv.hasNg, today: rv.today });
     if (!body) return;
@@ -304,6 +354,26 @@ async function showApprove(rv) {
       toast('Đã sửa dòng – đã ghi lịch sử');
       showApprove();
     } catch (e) { if (e.status !== 401) toast(e.message, true); }
+  }));
+  bindApproveDay(v, [d], true);
+}
+
+/** Nút "Duyệt tổng ngày". inDay = đang ở trang riêng của ngày → duyệt xong quay lại danh sách. */
+function bindApproveDay(v, days, inDay) {
+  $$('[data-apv-ok]', v).forEach((b) => b.addEventListener('click', async () => {
+    const d = days.find((x) => x.date === b.dataset.apvOk);
+    if (!d) return;
+    if (!await ask(`Duyệt tổng ngày ${fmtDate(d.date)}?`, `<p>${fmt(d.lines)} dòng · SL tính tổ <b>${fmt(d.qtyCount)}</b> · ${fmt3(d.m3)} m³</p>
+      <p class="small muted">Số liệu ngày này được chốt và chuyển sang đo lường OEE.</p>`, 'Duyệt')) return;
+    try {
+      const r = await api('/api/review', { method: 'POST', body: { action: 'approve_day', date: d.date, expect: d.lines } });
+      toast(r.message);
+      if (inDay) goBack('approve'); else showApprove(r);
+    } catch (e) {
+      if (e.status === 401) return;
+      toast(e.message, true);
+      if (e.status === 409) showApprove();
+    }
   }));
 }
 
@@ -606,7 +676,7 @@ async function showLog() {
     if (!groups.length || groups.at(-1).h !== h) groups.push({ h, items: [] });
     groups.at(-1).items.push(e);
   }
-  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Nhật ký thống kê</h1><button class="btn sm" id="log-back">Sản lượng</button></div>
+  v.innerHTML = `<div class="page-head">${backBtn('report')}<h1 class="page-title grow">Nhật ký thống kê</h1></div>
     <div class="row gap datebar">
       <button class="btn sm" data-shift="-1" aria-label="Ngày trước">◀</button>
       <label class="grow center-text"><b>${esc(fmtDate(r.date))}${r.date === r.today ? ' · hôm nay' : ''}</b><input type="date" id="log-date" value="${esc(r.date)}" max="${esc(r.today)}" aria-label="Chọn ngày"></label>
@@ -631,12 +701,11 @@ async function showLog() {
     : '<div class="card"><p class="muted">Không có ghi nhận nào trong ngày này.</p></div>'}
     ${r.more ? `<p class="small muted">… và ${fmt(r.more)} ghi nhận cũ hơn trong ngày (lọc theo tổ để xem hết).</p>` : ''}
     <p class="small muted">Theo giờ bấm lưu trên app (mới nhất ở trên). “Ngày làm” khác ngày đang xem = nhập lùi ngày. Sản lượng tổ trong báo cáo được suy diễn từ các dòng này (công đoạn bỏ qua tự bù), nên có thể chênh với tổng ở đây.</p>`;
-  const goDate = (d) => goTab('log', `&date=${d}`);
+  const goDate = (d) => goTab('log', `&date=${d}`, { replace: true }); // đổi ngày = thay trang, Quay lại vẫn về trang trước
   $$('[data-shift]', v).forEach((b) => b.addEventListener('click', () => goDate(shiftDate(r.date, 'day', Number(b.dataset.shift)))));
   $('#log-date', v).addEventListener('change', (e) => { if (e.target.value) goDate(e.target.value); });
   $$('[data-team]', v).forEach((b) => b.addEventListener('click', () => { logState.team = b.dataset.team; store.set('logTeam', logState.team); showLog(); }));
   $$('[data-type]', v).forEach((b) => b.addEventListener('click', () => { logState.type = b.dataset.type; showLog(); }));
-  $('#log-back', v).addEventListener('click', () => goTab('report'));
   $$('[data-open]', v).forEach((b) => b.addEventListener('click', () => go(b.dataset.open, false)));
 }
 
@@ -760,7 +829,7 @@ async function showSync(reload) {
   const readySum = list.reduce((s, p) => s + (p.status === 'done' ? 0 : p.ready), 0);
   const m3 = list.reduce((s, p) => s + (p.status === 'done' ? 0 : p.extraM3), 0);
   const unit = syncState.view === 'lr' ? 'cụm' : 'SP';
-  v.innerHTML = `<div class="row gap"><h1 class="page-title grow">Đồng bộ sản xuất</h1><button class="btn sm" id="sync-reload">Tải lại</button></div>
+  v.innerHTML = `<div class="page-head">${backBtn('wip')}<h1 class="page-title grow">Đồng bộ sản xuất</h1><button class="btn sm" id="sync-reload">Tải lại</button></div>
     <div class="seg two" role="group" aria-label="Điểm đồng bộ">
       ${Object.entries(SYNC_VIEW).map(([k, [name, sub]]) => `<button data-sync-view="${k}" aria-pressed="${syncState.view === k}">${name}${d[k].counts.block ? ` <span class="badge bad">${d[k].counts.block}</span>` : ''}<small>${sub}</small></button>`).join('')}
     </div>
@@ -850,8 +919,8 @@ async function showTransfer() {
   show('v-transfer');
   const v = $('#v-transfer');
   const ref = new URLSearchParams(location.search).get('ref') || '';
-  if (!canTransfer()) { v.innerHTML = '<div class="card"><p class="muted">Chỉ thống kê hoặc quản lý được chuyển LSX.</p></div>'; return; }
-  const head = `<h1 class="page-title">Chuyển chi tiết giữa LSX</h1>
+  if (!canTransfer()) { v.innerHTML = `<div class="page-head">${backBtn('more')}</div><div class="card"><p class="muted">Chỉ thống kê hoặc quản lý được chuyển LSX.</p></div>`; return; }
+  const head = `<div class="page-head">${backBtn('more')}<h1 class="page-title grow">Chuyển chi tiết giữa LSX</h1></div>
     <form class="card row gap" id="tr-find" autocomplete="off">
       <input id="tr-ref" class="grow" value="${esc(ref)}" placeholder="Mã chi tiết: LSX-…-W002 (hoặc quét mã phiếu)" aria-label="Mã chi tiết">
       <button class="btn" type="submit">Tìm</button>

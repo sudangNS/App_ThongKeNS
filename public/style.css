@@ -541,3 +541,21 @@ body.maint-on { overflow: hidden; }
 .maint-bar .btn { margin-left: auto; }
 #maint-form .row { margin-top: 10px; }
 #maint-form .field + .field { margin-top: 8px; }
+
+/* ---------- Điều hướng: đầu trang con + vẽ lại tại chỗ ---------- */
+.page-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.page-head .page-title { margin: 4px 0; min-width: 0; }
+.back-btn { flex: none; }
+/* Đang tải lại tại chỗ: giữ nội dung cũ (mờ) để không mất vị trí cuộn */
+main > section.refreshing { opacity: .55; pointer-events: none; transition: opacity .15s; }
+
+/* ---------- Trang riêng 1 ngày chờ duyệt ---------- */
+.apv-one { padding: 0; }
+.apv-grp > h2 { margin-bottom: 4px; }
+.apv-line { padding: 10px 0; }
+.apv-line .apv-q { font-size: 18px; white-space: nowrap; }
+.apv-kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 0; }
+.apv-kv dt { color: var(--muted); }
+.apv-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.apv-tot.over b { color: var(--warn); }
+.apv-act { margin-top: 8px; }
