@@ -19,4 +19,8 @@ test('rewrite trong vercel.json trỏ đúng thao tác của api/admin.js', () =
     assert.equal(opOf({ url: map[`/api/${op}`] }), op);
     assert.equal(opOf({ url: `/api/${op}?x=1` }), op);
   }
+  // Giao diện máy tính /web/
+  assert.equal(map['/api/me'], '/api/admin?op=me');
+  assert.equal(map['/api/sheet/:name'], '/api/admin?op=sheet&name=:name');
+  assert.equal(opOf({ url: '/api/admin?op=sheet&name=mo&refresh=1' }), 'sheet');
 });

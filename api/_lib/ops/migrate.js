@@ -1,7 +1,7 @@
 // Chuyển đổi dữ liệu Pallet Log cũ sang luồng xác nhận / duyệt (xem api/_lib/migrate.js).
 // GET  /api/migrate            → chạy thử: số dòng sẽ đổi (không ghi)
 // POST /api/migrate { apply: true, expect } → ghi; expect = số dòng thấy ở bước chạy thử (lệch → 409, chạy thử lại)
-// Chỉ kỹ thuật (hoặc quản trị). Dự phòng cho scripts/deploy-once.mjs (tự chạy khi build Production) – xoá cùng script đó ở lần deploy sau.
+// Chỉ kỹ thuật (hoặc quản trị). Dự phòng cho script deploy-once (đã chạy 03/12/2026 và đã gỡ) – xoá khi chắc chắn không còn dữ liệu cũ.
 import { handler, send, readBody, HttpError } from '../util.js';
 import { requireUser } from '../session.js';
 import { planLegacy, applyLegacy } from '../migrate.js';

@@ -900,6 +900,7 @@ function showMore() {
       <button class="item" data-go-tab="log">Nhật ký thống kê<span class="small muted">Dòng thời gian nhập SL, giao nhận</span></button>
       ${u.approver ? '<button class="item" data-go-tab="approve">Duyệt sản lượng → OEE<span class="small muted">Kỹ thuật / quản đốc duyệt tổng theo ngày; kỹ thuật sửa trực tiếp có lý do</span></button>' : ''}
       <button class="item" data-go-tab="work">Việc của tôi<span class="small muted">Xác nhận SL, giao nhận, pallet bị trả lại</span></button>
+      <button class="item" id="more-web">Giao diện máy tính<span class="small muted">Báo cáo sản lượng, in phiếu pallet (màn hình lớn)</span></button>
       ${installEvt ? '<button class="item" id="more-install">Cài app vào điện thoại</button>' : ''}
       <button class="item danger" id="more-logout">Đăng xuất</button>
     </div>`;
@@ -908,6 +909,7 @@ function showMore() {
     $$('[data-theme-set]', $('#v-more')).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
   }));
   $$('[data-go-tab]', $('#v-more')).forEach((b) => b.addEventListener('click', () => goTab(b.dataset.goTab)));
+  $('#more-web').addEventListener('click', () => { location.href = '/web/?giaodien=web'; });
   $('#more-install')?.addEventListener('click', () => $('#btn-install').click());
   $('#more-logout').addEventListener('click', logout);
   if (u.tech) { maintCard(); migrateCard(); }

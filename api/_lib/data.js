@@ -63,6 +63,9 @@ export async function load(names, fresh = []) {
 
 export function invalidate(...names) { names.forEach((n) => cache.delete(n)); }
 
+/** Thời điểm (ms) bảng được đọc từ Google lần gần nhất trong function này; 0 = chưa có trong cache. */
+export const cachedAt = (name) => cache.get(name)?.at || 0;
+
 /* ---------------- Trạng thái dòng Pallet Log (xác nhận / duyệt) ----------------
  * Thống kê nhập → "Chờ xác nhận" (chưa tính) → tổ trưởng xác nhận → "Đã xác nhận" (tính sản lượng)
  * → kỹ thuật / quản đốc duyệt → "Đã duyệt". Xoá = "Đã xoá" (không xoá dòng, giữ lịch sử).

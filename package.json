@@ -7,7 +7,6 @@
   "engines": { "node": "22.x" },
   "scripts": {
     "dev": "vercel dev",
-    "vercel-build": "node scripts/deploy-once.mjs",
     "test": "node --test test/*.test.js"
   }
 }

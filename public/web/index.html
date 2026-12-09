@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thống kê NSCN</title>
+  <link rel="icon" href="assets/logo.png">
+  <!-- Xem trước khi chia sẻ link (Zalo, Facebook, Messenger, Teams…). Hệ thống nội bộ: không index. -->
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Hệ thống nội bộ theo dõi lệnh sản xuất, sản lượng từng tổ, hàng tồn trên chuyền và in phiếu pallet của Nghĩa Sơn Chi Nhánh.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="vi_VN">
+  <meta property="og:site_name" content="Nghĩa Sơn Chi Nhánh">
+  <meta property="og:title" content="Hệ thống Thống Kê Sản Xuất Nghĩa Sơn Chi Nhánh - Powered by Đặng Quốc Sự">
+  <meta property="og:description" content="Hệ thống nội bộ theo dõi lệnh sản xuất, sản lượng từng tổ, hàng tồn trên chuyền và in phiếu pallet của Nghĩa Sơn Chi Nhánh.">
+  <!-- Facebook/Zalo/Messenger cần URL tuyệt đối – đổi tên miền thì sửa 3 dòng og:url / og:image / twitter:image -->
+  <meta property="og:url" content="https://thongkenghiason.vercel.app/web/">
+  <meta property="og:image" content="https://thongkenghiason.vercel.app/web/assets/og-image.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Logo Nghĩa Sơn Furniture">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Hệ thống Thống Kê Sản Xuất Nghĩa Sơn Chi Nhánh - Powered by Đặng Quốc Sự">
+  <meta name="twitter:description" content="Hệ thống nội bộ theo dõi lệnh sản xuất, sản lượng từng tổ, hàng tồn trên chuyền và in phiếu pallet của Nghĩa Sơn Chi Nhánh.">
+  <meta name="twitter:image" content="https://thongkenghiason.vercel.app/web/assets/og-image.jpg">
+  <script>
+    /* Điện thoại / máy tính bảng → app điện thoại (/), trừ khi người dùng đã chọn giao diện máy tính (?giaodien=web).
+       Cùng quy tắc với public/index.html. */
+    (function () {
+      try {
+        var q = new URLSearchParams(location.search).get('giaodien');
+        if (q === 'web' || q === 'app') localStorage.setItem('giaodien', q);
+        var pref = localStorage.getItem('giaodien');
+        var mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+          || (navigator.maxTouchPoints > 1 && !matchMedia('(any-pointer: fine)').matches);
+        if (pref ? pref === 'app' : mobile) location.replace('/');
+      } catch (e) { /* trình duyệt chặn localStorage → giữ nguyên trang */ }
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <style id="page-size">@page { size: A5 landscape; margin: 0; }</style>
+</head>
+<body data-tab="san-luong">
+  <div id="app">
+    <div class="sticky-top">
+      <header class="topbar">
+        <img class="brand-logo" src="assets/logo.png" alt="Nghĩa Sơn">
+        <div class="brand-text">
+          <h1>Thống kê – Nghĩa Sơn Chi Nhánh</h1>
+          <p>Xưởng 1 · báo cáo sản lượng · phiếu sản xuất · <a class="powered" href="https://dangquocsu.id.vn" target="_blank" rel="noopener">Powered by Đặng Quốc Sự</a></p>
+        </div>
+        <div class="sync">
+          <label class="factory-pick" title="Nhà máy: dữ liệu LSX, phiếu, báo cáo theo nhà máy đã chọn">Nhà máy
+            <select id="factory" aria-label="Nhà máy"></select></label>
+          <span id="me" class="me"></span>
+          <a class="to-app" href="/?giaodien=app" title="Chuyển sang giao diện điện thoại (quét QR, nhập sản lượng)">📱 Giao diện điện thoại</a>
+          <span id="sync-status" class="sync-status">Đang tải dữ liệu…</span>
+          <button id="btn-refresh" class="btn btn-light" type="button" title="Đọc lại dữ liệu mới nhất từ Google Sheet">⟳ Làm mới</button>
+        </div>
+      </header>
+      <nav id="tabs" class="tabs" aria-label="Chức năng"></nav>
+
+      <section class="rp-bar" data-tab="san-luong" aria-label="Kỳ báo cáo">
+        <div id="rp-mode" class="seg" role="group" aria-label="Kỳ">
+          <button type="button" data-mode="day">Ngày</button>
+          <button type="button" data-mode="week">Tuần</button>
+          <button type="button" data-mode="month">Tháng</button>
+          <button type="button" data-mode="custom">Tuỳ chỉnh</button>
+        </div>
+        <div class="rp-nav">
+          <button id="rp-prev" class="btn" type="button" title="Kỳ trước">‹</button>
+          <b id="rp-label"></b>
+          <button id="rp-next" class="btn" type="button" title="Kỳ sau">›</button>
+          <button id="rp-today" class="btn btn-ghost" type="button">Hôm nay</button>
+        </div>
+        <input id="rp-date" type="date" aria-label="Chọn ngày">
+        <span id="rp-custom" class="rp-custom" hidden>Từ <input id="rp-from" type="date"> đến <input id="rp-to" type="date"></span>
+        <span class="spacer"></span>
+        <label class="rp-m3">Quy đổi
+          <select id="rp-m3">
+            <option value="f">m³ tinh (BOM)</option>
+            <option value="r">m³ phôi sơ chế</option>
+          </select>
+        </label>
+        <button id="rp-xlsx" class="btn btn-primary" type="button" title="Xuất Excel kỳ đang chọn: Tổng quan · Chi tiết LSX · Nhật ký · Tồn cuối kỳ">⬇ Xuất Excel</button>
+      </section>
+
+      <section class="filters" data-tab="phieu" aria-label="Tìm kiếm và lọc">
+        <div class="search-row">
+          <div class="search">
+            <svg class="search-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="q" type="search" placeholder="Tìm LSX, sản phẩm, mã SP, cụm, chi tiết, mã phiếu (quét QR)…" autocomplete="off">
+          </div>
+          <label class="chk"><input id="f-running" type="checkbox" checked> Chỉ LSX đang chạy</label>
+          <button id="btn-clear" class="btn" type="button">✕ Xoá lọc</button>
+        </div>
+        <div class="filter-grid">
+          <label><span>Lệnh sản xuất</span><select id="f-mo"></select></label>
+          <label><span>Khách hàng</span><select id="f-customer"></select></label>
+          <label><span>Sản phẩm</span><select id="f-product"></select></label>
+          <label><span>Loại</span><select id="f-kind"></select></label>
+          <label><span>Tổ (nhóm CĐ)</span><select id="f-group"></select></label>
+          <label><span>Công đoạn</span><select id="f-stage"></select></label>
+          <label><span>Trạng thái</span><select id="f-status"></select></label>
+        </div>
+        <div class="result-row">
+          <span id="result-count"></span>
+          <span class="spacer"></span>
+          <button id="btn-expand" class="btn btn-ghost" type="button">⊞ Mở tất cả</button>
+          <button id="btn-collapse" class="btn btn-ghost" type="button">⊟ Thu gọn</button>
+          <button id="btn-select-all" class="btn btn-outline" type="button">Chọn tất cả phiếu đang lọc</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="legend" data-tab="phieu" aria-hidden="true">
+      <span><i class="lg lg-mo"></i>Lệnh sản xuất</span>
+      <span><i class="lg lg-det"></i>Sản phẩm</span>
+      <span><i class="lg lg-cum"></i>Cụm</span>
+      <span><i class="lg lg-ct"></i>Chi tiết</span>
+      <span class="legend-sep"></span>
+      <span><i class="dot dot-todo"></i>Chưa làm</span>
+      <span><i class="dot dot-doing"></i>Đang làm</span>
+      <span><i class="dot dot-done"></i>Hoàn thành</span>
+      <span><i class="dot dot-sel"></i>Đã chọn in</span>
+      <span><i class="dot dot-inf"></i>≥ suy ra từ công đoạn sau</span>
+    </div>
+
+    <main id="tree" class="tree" data-tab="phieu" aria-live="polite"></main>
+    <main id="report" class="report" data-tab="san-luong" aria-live="polite"><div class="empty">Đang tải dữ liệu…</div></main>
+    <main id="audit" class="report" data-tab="kiem-tra"></main>
+
+    <footer class="credit">
+      © <span id="year">2026</span> Nghĩa Sơn Chi Nhánh · Powered by
+      <a href="https://dangquocsu.id.vn" target="_blank" rel="noopener">Đặng Quốc Sự</a>
+    </footer>
+
+    <div id="selbar" class="selbar" data-tab="phieu" hidden>
+      <span><b id="sel-count">0</b> phiếu đã chọn</span>
+      <span class="spacer"></span>
+      <button id="btn-sel-clear" class="btn btn-ghost" type="button">Bỏ chọn</button>
+      <button id="btn-preview" class="btn btn-primary" type="button">Xem &amp; in phiếu</button>
+    </div>
+  </div>
+
+  <div id="preview" class="preview" hidden>
+    <div class="pv-toolbar">
+      <b id="pv-title">Xem trước</b>
+      <label>Khổ giấy
+        <select id="pv-paper">
+          <option value="a5">A5 ngang – 1 phiếu/tờ</option>
+          <option value="a4">A4 dọc – 2 phiếu/tờ</option>
+        </select>
+      </label>
+      <label>Thứ tự
+        <select id="pv-sort">
+          <option value="part">Theo LSX → SP → chi tiết → tổ</option>
+          <option value="stage">Theo tổ (chia cho từng tổ)</option>
+        </select>
+      </label>
+      <label title="Số bản in mặc định cho mọi phiếu; chỉnh riêng từng phiếu ở bảng bên dưới. Ô Pallet số để trống, thống kê ghi tay.">Số bản/phiếu (mặc định)
+        <input id="pv-copies" type="number" min="1" max="50" value="1">
+      </label>
+      <span class="spacer"></span>
+      <button id="pv-close" class="btn btn-ghost" type="button">Đóng</button>
+      <button id="pv-print" class="btn btn-primary" type="button">🖨 In</button>
+    </div>
+    <div id="pv-copies-panel" class="pv-copies"></div>
+    <div id="print-pages" class="print-pages"></div>
+  </div>
+
+  <script src="vendor/qrcode.js"></script>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+
+  <script src="app.js"></script>
+  <script src="production.js"></script>
+  <script src="report.js"></script>
+  <script src="export.js"></script>
+</body>
+</html>

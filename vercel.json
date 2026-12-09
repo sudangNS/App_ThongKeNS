@@ -53,6 +53,21 @@
     {
       "source": "/api/migrate",
       "destination": "/api/admin?op=migrate"
+    },
+    {
+      "source": "/api/me",
+      "destination": "/api/admin?op=me"
+    },
+    {
+      "source": "/api/sheet/:name",
+      "destination": "/api/admin?op=sheet&name=:name"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/web",
+      "destination": "/web/",
+      "permanent": false
     }
   ]
 }

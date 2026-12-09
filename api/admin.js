@@ -4,12 +4,14 @@
 //   /api/health      → api/_lib/ops/health.js       (kiểm tra cấu hình)
 //   /api/maintenance → api/_lib/ops/maintenance.js  (chế độ bảo trì)
 //   /api/migrate     → api/_lib/ops/migrate.js      (chuyển đổi dữ liệu cũ – xoá lần deploy sau)
+//   /api/me, /api/sheet/:name → api/_lib/ops/web.js (giao diện máy tính /web/)
 import { send } from './_lib/util.js';
 import health from './_lib/ops/health.js';
 import maintenance from './_lib/ops/maintenance.js';
 import migrate from './_lib/ops/migrate.js';
+import { me, sheet } from './_lib/ops/web.js';
 
-const OPS = { health, maintenance, migrate };
+const OPS = { health, maintenance, migrate, me, sheet };
 
 /** Tên thao tác: ?op=… (rewrite) hoặc đoạn cuối đường dẫn (/api/maintenance). */
 export function opOf(req) {

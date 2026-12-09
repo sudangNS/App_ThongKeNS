@@ -6,6 +6,21 @@ Web app chạy trên **Vercel**. Công nhân/thống kê tổ quét QR trên phi
 Dữ liệu: Google Sheet `Data NSCN` (`1VVW7Zrdw-KmO2HLIh1nchKE8DRGWDtd2hCrS-e_aKUU`).
 Không cần build, không có thư viện npm.
 
+## Giao diện điện thoại / máy tính (cùng 1 địa chỉ)
+
+| Mở bằng | Hiện | Source |
+|---|---|---|
+| Điện thoại, máy tính bảng, app đã cài | App quét QR / nhập sản lượng (`/`) | `public/index.html`, `app.js`, `views.js` |
+| Máy tính | Báo cáo sản lượng, phiếu sản xuất, in phiếu pallet (`/web/`) – trước là project **Thong_Ke_NSCN** (Cloudflare Pages, đã đóng) | `public/web/` |
+
+- Đoạn script đầu `public/index.html` và `public/web/index.html` tự chuyển trang theo thiết bị.
+  Chọn cố định: `/?giaodien=app` hoặc `/web/?giaodien=web` (nhớ trong trình duyệt). Trong app có nút *Thêm → Giao diện máy tính*,
+  trên web có link *📱 Giao diện điện thoại*.
+- Web máy tính đọc Sheet qua `GET /api/sheet/:name` và `GET /api/me` (`api/_lib/ops/web.js`, gộp trong `api/admin.js`):
+  dùng chung service account, cache bảng, đăng nhập Google, tab Users và phân quyền NS1/NS2 với app → **không cần cấu hình thêm**.
+- Quyền tab trên web: mọi tài khoản active trong Users xem *Báo cáo sản lượng* + *Phiếu sản xuất*; *Kiểm tra dữ liệu* cho kỹ thuật / quản trị.
+- "⟳ Làm mới" chỉ đọc lại Google khi bản trong cache cũ hơn 30 giây (chống lỗi 429).
+
 ## Mã QR
 
 `<part_ref>-<team_id>`, với `team_id` lấy đúng theo tab **To** (thêm/đổi tổ trong Sheet là app tự hiểu). Ví dụ: `LSX-02-1626-03-W003-T-TC`.
@@ -126,19 +141,11 @@ Kỹ thuật vào **Thêm → Chế độ bảo trì**, nhập **giờ dự ki�
 - **Không tự tắt** khi quá giờ (trang báo "đã quá giờ dự kiến") – kỹ thuật bấm **Tắt bảo trì**.
 - Dự phòng khi Google Sheet hỏng: biến môi trường `MAINTENANCE=1` (+ `MAINTENANCE_UNTIL` dạng ISO, `MAINTENANCE_NOTE`) rồi redeploy; tắt = xoá biến, redeploy.
 
-## Script chạy 1 lần khi deploy bản "xác nhận / duyệt + NS1/NS2"
+## Chuyển đổi dữ liệu bản "xác nhận / duyệt + NS1/NS2" (đã xong)
 
-`package.json → "vercel-build": "node scripts/deploy-once.mjs"`: Vercel chạy lúc build **Production** (preview bỏ qua), trước khi bản mới nhận request.
-
-1. Thêm cột tiêu đề `nha_may` vào MO, Users, To, Works List (ô để trống = như cũ).
-2. Thêm 10 cột trạng thái vào Pallet Log, tạo tab Pallet Log History.
-3. Chuyển đổi dòng Pallet Log cũ: dòng thường → *Đã xác nhận* (`confirmed_by = Dữ liệu cũ`, chờ duyệt theo ngày); cặp huỷ kiểu cũ → *Đã xoá*; chuyển LSX → *Đã duyệt*; điền `nha_may`.
-
-Chạy lại an toàn. Lỗi (thiếu khoá, mạng) chỉ ghi cảnh báo vào build log, không chặn deploy → khi đó kỹ thuật vào **Thêm → Chuyển đổi dữ liệu cũ**,
-hoặc chạy tay `node scripts/deploy-once.mjs` (chạy thử) / `--apply` (ghi). Xem kết quả trong build log trên Vercel, dòng `[deploy-once]`.
-
-> **Lần deploy sau: xoá** `scripts/deploy-once.mjs`, dòng `vercel-build` trong package.json, `test/deploy-once.test.js`;
-> có thể xoá luôn phần dự phòng `api/_lib/ops/migrate.js` (+ op `migrate` trong `api/admin.js`, `vercel.json`, `test/limits.test.js`), `api/_lib/migrate.js`, `migrateCard()` (public/views.js) và test chuyển đổi trong `test/factory.test.js`.
+Script `scripts/deploy-once.mjs` đã chạy lúc build Production ngày 03/12/2026 (build log: "Còn lại cần đổi: 0") và đã được gỡ.
+Phần dự phòng vẫn giữ: kỹ thuật vào **Thêm → Chuyển đổi dữ liệu cũ** (`api/_lib/ops/migrate.js`, `api/_lib/migrate.js`)
+nếu phát hiện dòng Pallet Log cũ chưa chuyển (thêm cột `nha_may`, 10 cột trạng thái Pallet Log, tab Pallet Log History). Chạy lại an toàn.
 
 > **Giới hạn Vercel Hobby: tối đa 12 serverless function / deploy** (mỗi file `api/*.js` = 1 function; vượt là deploy lỗi `exceeded_serverless_functions_per_deployment`).
 > Hiện đang dùng đủ 12. Thêm API mới → thêm thao tác vào `api/admin.js` + rewrite trong `vercel.json`, không tạo file mới trong `api/`. `test/limits.test.js` chặn trước khi deploy.
@@ -237,8 +244,9 @@ Vẫn trong project `ThongKeNS`:
 ## Cấu trúc
 
 ```
-public/                 giao diện (HTML/CSS/JS thuần)
+public/                 giao diện điện thoại (HTML/CSS/JS thuần)
   vendor/html5-qrcode.min.js   thư viện quét QR 2.3.8 (Apache-2.0), lưu cục bộ
+  web/                  giao diện máy tính: báo cáo sản lượng, phiếu sản xuất, in phiếu pallet (từ Thong_Ke_NSCN)
 api/
   auth.js               GET: phiên hiện tại · POST: đăng nhập Google · DELETE: đăng xuất
   scan.js               GET ?code=…: thông tin + công đoạn của tổ + pallet + nhật ký
@@ -246,11 +254,11 @@ api/
   review.js             GET/POST: xác nhận (tổ trưởng), duyệt tổng ngày (kỹ thuật / quản đốc), trả về
   admin.js              gộp các API ít dùng (rewrite giữ đường dẫn cũ, xem vercel.json):
                         /api/health (kiểm tra cấu hình), /api/maintenance (GET trạng thái bảo trì – công khai, POST bật/tắt – kỹ thuật),
-                        /api/migrate (chuyển đổi dữ liệu cũ – xoá lần deploy sau); mã ở api/_lib/ops/
+                        /api/migrate (chuyển đổi dữ liệu cũ – xoá lần deploy sau),
+                        /api/me + /api/sheet/:name (giao diện máy tính, ops/web.js); mã ở api/_lib/ops/
   pallet.js             POST: đóng / mở lại pallet
   _lib/                 google.js (Sheets API), data.js (cache + quyền), session.js, domain.js, util.js,
                         factory.js (NS1/NS2), review.js, maintenance.js, migrate.js
-scripts/deploy-once.mjs chạy 1 lần lúc build Production (xem trên)
 test/                   test tích hợp với Google giả lập
 ```
 
