@@ -451,11 +451,12 @@ body.previewing { overflow: hidden; }
 .ph-info td.big { font-size: 12pt; }
 .ph-info td.fill { border-bottom: 0.2mm dotted #555; }
 .ph-qr { text-align: center; }
-.ph-qr svg { width: 21mm; height: 21mm; display: block; margin: 0 auto; }
+.ph-qr svg { width: 23mm; height: 23mm; display: block; margin: 0 auto; }
 .ph-id { font: 6.5pt/1.1 Arial, sans-serif; margin-top: 0.8mm; word-break: break-all; }
-/* Ô dán băng keo màu phân luồng LSX: rộng 20mm */
+/* Ô dán băng keo màu phân luồng LSX: rộng 20mm, nằm TRÊN mã QR (dán lệch chỉ lấn lên khoảng trống phía trên,
+   không đè bảng thông tin); cách QR 2.5mm làm vùng trắng để QR vẫn quét được */
 .ph-tape {
-  width: 20mm; height: 12mm; margin: 1.2mm auto 0; box-sizing: border-box; border: 0.3mm dashed #000;
+  width: 20mm; height: 12mm; margin: 0 auto 2.5mm; box-sizing: border-box; border: 0.3mm dashed #000;
   display: flex; align-items: center; justify-content: center; text-align: center;
   font: italic 6pt/1.1 Arial, sans-serif; color: #888;
 }

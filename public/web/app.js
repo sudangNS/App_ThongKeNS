@@ -704,7 +704,7 @@ function phieuHTML({ g }) {
         <tr><th>Mã lô gỗ:</th><td class="fill"></td><th>Pallet số:</th><td class="fill"></td></tr>
         <tr><th>Mã lô dầu:</th><td class="fill"></td><th>Hạn giao:</th><td>${d.due ? fmtDate(d.due) : ''}</td></tr>
       </table>
-      <div class="ph-qr">${qrSvg(g.code)}<div class="ph-id">${esc(g.code)}</div><div class="ph-tape">dán băng keo màu</div></div>
+      <div class="ph-qr"><div class="ph-tape">dán băng keo màu</div>${qrSvg(g.code)}<div class="ph-id">${esc(g.code)}</div></div>
     </div>
     <div class="ph-cert"><span class="ph-flow">${segFlow(g)}</span><b>${esc(certOf(d.wood))}</b></div>
     <div class="ph-cks-l">Công đoạn tại tổ (${g.steps.length}) – tô/đánh dấu khi hoàn thành:</div>
