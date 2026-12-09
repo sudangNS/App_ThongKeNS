@@ -439,6 +439,7 @@ body.previewing { overflow: hidden; }
 .ph-title { text-align: center; font-weight: 700; font-size: 17pt; line-height: 1.1; margin-bottom: 2mm; letter-spacing: .2pt; }
 .ph-head { display: grid; grid-template-columns: 30mm 1fr 25mm; gap: 3mm; align-items: center; }
 .ph-logo img { width: 30mm; height: auto; display: block; }
+.ph-fac { margin-top: 1.5mm; text-align: center; font-weight: 700; font-size: 11pt; white-space: nowrap; }
 .ph-info { border-collapse: collapse; width: 100%; table-layout: fixed; }
 .ph-info th { text-align: right; font-weight: 400; white-space: nowrap; padding: 0.4mm 1.5mm 0.4mm 0; }
 .ph-info td.sm { font-size: 9pt; white-space: normal; line-height: 1.05; }
@@ -450,8 +451,14 @@ body.previewing { overflow: hidden; }
 .ph-info td.big { font-size: 12pt; }
 .ph-info td.fill { border-bottom: 0.2mm dotted #555; }
 .ph-qr { text-align: center; }
-.ph-qr svg { width: 23mm; height: 23mm; display: block; margin: 0 auto; }
+.ph-qr svg { width: 21mm; height: 21mm; display: block; margin: 0 auto; }
 .ph-id { font: 6.5pt/1.1 Arial, sans-serif; margin-top: 0.8mm; word-break: break-all; }
+/* Ô dán băng keo màu phân luồng LSX: rộng 20mm */
+.ph-tape {
+  width: 20mm; height: 12mm; margin: 1.2mm auto 0; box-sizing: border-box; border: 0.3mm dashed #000;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font: italic 6pt/1.1 Arial, sans-serif; color: #888;
+}
 .ph-cert {
   display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3mm;
   margin: 1.2mm 0 1mm;

@@ -16,7 +16,7 @@ const GIDS = {
 };
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 // Số dòng ghi nhận mỗi bảng (phiếu có 2 bảng đôi): ít công đoạn → nhiều dòng hơn
-const LOG_ROWS = { one: 8, two: 7 };
+const LOG_ROWS = { one: 6, two: 5 }; // giảm dòng ghi tay để phiếu vừa khổ A5 (đã thêm ô băng keo màu dưới QR)
 const CHECK_COLS = 5; // số ô công đoạn trên 1 hàng của phần đánh dấu
 const GROUP_ORDER = ['Sơ chế', 'Tinh chế', 'Lắp ráp', 'Dầu', 'Đóng gói'];
 const KIND_LABEL = { SP: 'Thành phẩm', CUM: 'Cụm', 'CT thuộc cụm': 'CT thuộc cụm', 'CT rời': 'CT rời' };
@@ -694,7 +694,7 @@ function phieuHTML({ g }) {
   return `<div class="phieu">
     <div class="ph-title">PHIẾU PALLET ${esc((/^tổ\s/i.test(team) ? team : 'Tổ ' + team).toUpperCase())}</div>
     <div class="ph-head">
-      <div class="ph-logo"><img src="assets/logo.png" alt=""></div>
+      <div class="ph-logo"><img src="assets/logo.png" alt=""><div class="ph-fac">Nhà máy: ${esc(S.factory)}</div></div>
       <table class="ph-info">
         <colgroup><col style="width:23mm"><col><col style="width:19mm"><col style="width:33mm"></colgroup>
         <tr><th>Lệnh sản xuất:</th><td>${esc(lsx)}</td><th>Kích thước:</th><td>${esc(p.size)}</td></tr>
@@ -704,7 +704,7 @@ function phieuHTML({ g }) {
         <tr><th>Mã lô gỗ:</th><td class="fill"></td><th>Pallet số:</th><td class="fill"></td></tr>
         <tr><th>Mã lô dầu:</th><td class="fill"></td><th>Hạn giao:</th><td>${d.due ? fmtDate(d.due) : ''}</td></tr>
       </table>
-      <div class="ph-qr">${qrSvg(g.code)}<div class="ph-id">${esc(g.code)}</div></div>
+      <div class="ph-qr">${qrSvg(g.code)}<div class="ph-id">${esc(g.code)}</div><div class="ph-tape">dán băng keo màu</div></div>
     </div>
     <div class="ph-cert"><span class="ph-flow">${segFlow(g)}</span><b>${esc(certOf(d.wood))}</b></div>
     <div class="ph-cks-l">Công đoạn tại tổ (${g.steps.length}) – tô/đánh dấu khi hoàn thành:</div>
